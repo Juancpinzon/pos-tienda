@@ -98,6 +98,8 @@ Sincroniza `pagosRecibidos` para que el dueño vea desde cualquier lado lo que e
 ### Paso C — Supabase
 Tabla `pagos_recibidos` + sincronización, después de la Fase 2 (RLS).
 
+**Nota para el Paso C (Juan, 5 dic 2026):** hoy `tieneDatafono` (`ConfigTienda`) **no se sincroniza entre dispositivos**: `pushConfigTienda` no lo envía y no hay pull de la configuración (`sync.ts`), así que cada celular o PC tiene el suyo y hay que encenderlo en cada uno. Debe resolverse en el Paso C **junto con** `estadoPago` (hoy solo local: `sync.ts` solo sube `tipo_pago`) y la tabla `pagosRecibidos`/`pagos_recibidos`.
+
 ## Riesgos y límites
 
 - Depende del texto de la notificación: si Nequi/Daviplata lo cambian, hay que ajustar el lector (ya pasó en la prueba: el texto no era el esperado).
