@@ -24,6 +24,7 @@ import { ModalActivarBasico } from '../config/ModalActivarBasico'
 import toast from 'react-hot-toast'
 import { pantallaTrasTransferencia, estadoPagoInicial } from '../../lib/pagos/flujo'
 import { useEstadoPagoVenta } from '../../hooks/usePagosRecibidos'
+import { cruzarYAnunciarVentaNueva } from '../pagos/anunciarPago'
 import { marcarTransferenciaVerificada } from '../../hooks/useVentas'
 
 type MetodoPago = 'efectivo' | 'fiado' | 'transferencia' | 'tarjeta'
@@ -794,6 +795,12 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
         setMostrarModalDomicilio(true)
       }
       setEstado('exito')
+
+      // Aviso de pagos ENCENDIDO: el pago pudo llegar ANTES que la venta. Se busca después de
+      // guardar y sin esperar: la venta ya está registrada pase lo que pase con el cruce.
+      if (metodo === 'transferencia' && avisoPagos) {
+        void cruzarYAnunciarVentaNueva(ventaId)
+      }
     } catch (err) {
       setMensajeError(err instanceof Error ? err.message : 'Error desconocido')
       setEstado('error')

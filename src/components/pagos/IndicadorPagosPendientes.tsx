@@ -171,7 +171,7 @@ function PanelPendientes({ voz, onClose }: { voz: boolean; onClose: () => void }
                   Pagos recibidos sin cruzar ({pagos.length})
                 </p>
                 <div className="flex flex-col gap-2">
-                  {pagos.map(({ pago, candidatas }) => (
+                  {pagos.map(({ pago, candidatas, fueraDeVentana }) => (
                     <div key={pago.id} className="rounded-xl border border-borde bg-fondo p-3 flex flex-col gap-2">
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
@@ -189,11 +189,18 @@ function PanelPendientes({ voz, onClose }: { voz: boolean; onClose: () => void }
                             : 'Sin venta que cuadre'}
                         </span>
                       </div>
+                      {candidatas.length === 0 && fueraDeVentana.length > 0 && (
+                        <p className="text-xs text-suave">
+                          {fueraDeVentana.length === 1
+                            ? 'Hay 1 venta del mismo valor esperando, pero lejos en el tiempo: puedes elegirla a mano.'
+                            : `Hay ${fueraDeVentana.length} ventas del mismo valor esperando, pero lejos en el tiempo: puedes elegir a mano.`}
+                        </p>
+                      )}
                       {!puedeResolver && (
                         <p className="text-xs text-suave">El dueño o el encargado elige la venta o descarta este pago.</p>
                       )}
                       {puedeResolver && <div className="flex gap-2">
-                        {candidatas.length > 0 && (
+                        {(candidatas.length > 0 || fueraDeVentana.length > 0) && (
                           <button type="button" onClick={() => setDesempate(pago.id!)}
                             className="flex-1 h-14 bg-acento text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 active:scale-95 transition-all">
                             <Scale size={16} /> Elegir venta

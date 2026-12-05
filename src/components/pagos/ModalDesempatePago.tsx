@@ -1,5 +1,6 @@
-// Modal de desempate (Fase 43): llegó un pago y hay varias ventas esperando con el mismo monto.
-// Nequi no envía el nombre de quien paga, así que el encargado elige cuál venta pagó.
+// Modal de desempate (Fase 43): hay un pago sin cruzar y el encargado elige cuál venta pagó.
+// Nequi no envía el nombre de quien paga. Lista las ventas cerca del pago (antes o después,
+// dentro de la ventana); si no hay ninguna, las del mismo valor en la caja abierta, solo a mano.
 
 import { useEffect, useState } from 'react'
 import { X, Scale, Smartphone, CheckCircle2 } from 'lucide-react'
@@ -10,9 +11,11 @@ import { fraseAviso, hablar } from '../../lib/pagos/anuncio'
 
 const hora = (d: Date) => d.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })
 
-function haceMinutos(d: Date, ahora: Date): string {
-  const min = Math.max(0, Math.round((ahora.getTime() - d.getTime()) / 60_000))
-  return min === 0 ? 'hace menos de 1 min' : `hace ${min} min`
+/** Dónde quedó la venta respecto al pago: el pago pudo llegar antes o después de la venta. */
+function respectoAlPago(venta: Date, pago: Date): string {
+  const min = Math.round((venta.getTime() - pago.getTime()) / 60_000)
+  if (min === 0) return 'casi al mismo tiempo que el pago'
+  return min < 0 ? `${-min} min antes del pago` : `${min} min después del pago`
 }
 
 interface Props {
@@ -45,7 +48,9 @@ export function ModalDesempatePago({ pagoId, voz, onClose }: Props) {
     }
   }
 
-  const ahora = new Date()
+  // Sin ventas dentro de la ventana: se ofrecen las del mismo valor en la caja abierta, solo a mano
+  const soloFuera = !!datos && datos.candidatas.length === 0 && datos.fueraDeVentana.length > 0
+  const lista = datos ? (soloFuera ? datos.fueraDeVentana : datos.candidatas) : []
 
   return (
     <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/50" onClick={onClose}>
@@ -77,17 +82,19 @@ export function ModalDesempatePago({ pagoId, voz, onClose }: Props) {
               <p className="text-xs text-suave">Pago recibido por {datos.pago.fuente === 'nequi' ? 'Nequi' : datos.pago.fuente} a las {hora(datos.pago.recibidoEn)}</p>
               <p className="moneda font-bold text-3xl text-texto">{formatCOP(datos.pago.monto)}</p>
               <p className="text-sm text-suave mt-1">
-                {datos.candidatas.length === 1
-                  ? 'Hay 1 venta esperando ese valor. Tócala para confirmarla.'
-                  : `Hay ${datos.candidatas.length} ventas esperando ese mismo valor. La notificación no dice quién pagó: toca la venta correcta.`}
+                {soloFuera
+                  ? `Ninguna venta de este valor quedó cerca del pago. ${lista.length === 1 ? 'Esta venta de la caja abierta espera' : 'Estas ventas de la caja abierta esperan'} el mismo valor: elige solo si estás seguro.`
+                  : lista.length === 1
+                    ? 'Hay 1 venta esperando ese valor. Tócala para confirmarla.'
+                    : `Hay ${lista.length} ventas esperando ese mismo valor. La notificación no dice quién pagó: toca la venta correcta.`}
               </p>
             </div>
 
             <div className="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
-              {datos.candidatas.length === 0 && (
+              {lista.length === 0 && (
                 <p className="text-sm text-suave text-center py-6">Ya no hay ventas esperando este valor.</p>
               )}
-              {datos.candidatas.map((v) => (
+              {lista.map((v) => (
                 <button
                   key={v.id}
                   type="button"
@@ -102,7 +109,7 @@ export function ModalDesempatePago({ pagoId, voz, onClose }: Props) {
                       Venta #{v.id} · {hora(v.creadaEn)}
                     </p>
                     <p className="text-sm text-suave">
-                      {haceMinutos(v.creadaEn, ahora)}{v.notas ? ` · ${v.notas}` : ''}
+                      {respectoAlPago(v.creadaEn, datos.pago.recibidoEn)}{v.notas ? ` · ${v.notas}` : ''}
                     </p>
                   </div>
                   <span className="moneda font-bold text-lg text-texto shrink-0">{formatCOP(v.total)}</span>

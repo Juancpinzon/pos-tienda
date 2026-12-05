@@ -116,7 +116,7 @@ export function SeccionAvisoPagos() {
               </div>
               <p className={`text-xs ${ventanaOk ? 'text-suave' : 'text-peligro'}`}>
                 {ventanaOk
-                  ? `Un pago se cruza con ventas por transferencia del mismo valor hechas en los ${ventanaNum} minutos anteriores.`
+                  ? `Un pago y una venta por transferencia del mismo valor se cruzan si entre los dos hay ${ventanaNum} minutos o menos (el pago puede llegar antes o después de la venta).`
                   : `Escribe un número entero entre ${VENTANA_MIN_MIN} y ${VENTANA_MAX_MIN}.`}
               </p>
             </div>
