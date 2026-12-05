@@ -141,6 +141,26 @@ export interface ConfigTienda {
   // ── Responsable del tratamiento de datos (Ley 1581/2012) ────────────────────
   nombreResponsable?: string      // Nombre del responsable del tratamiento. Default: Juan Carlos Pinzón Zamudio
   emailResponsable?: string       // Email de contacto para ejercicio de derechos Habeas Data
+  // ── Aviso de pagos por transferencia (Fase 43) ──────────────────────────────
+  avisoPagosActivo?: boolean      // Default false/ausente = transferencia como en Fase 38
+  ventanaCruceMin?: number        // Minutos hacia atrás para cruzar pago ↔ venta. Default 10, rango 5–60
+  avisoPagosVoz?: boolean         // Anunciar en voz alta (voz del navegador, solo con el POS abierto)
+}
+
+// ─── Aviso de pagos por transferencia (v19) ──────────────────────────────────
+
+export type FuentePago = 'nequi' | 'daviplata' | 'bancolombia' | 'banco_bogota' | 'otro'
+
+export interface PagoRecibido {
+  id?: number
+  fuente: FuentePago
+  monto: number                   // Entero COP ("$10.000" de Nequi = 10000)
+  pagador?: string                // Nequi no lo envía
+  textoOriginal: string           // Texto crudo de la notificación — solo auditoría, nunca se lee en voz alta
+  recibidoEn: Date
+  ventaId?: number                // Venta con la que se cruzó
+  estado: 'sin_cruzar' | 'cruzado' | 'descartado'
+  sesionCajaId?: number           // Sesión abierta al llegar el pago (si había)
 }
 
 // ─── Módulo de Proveedores y Compras (v2) ─────────────────────────────────────

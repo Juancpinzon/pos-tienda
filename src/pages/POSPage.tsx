@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react'
 import { ShoppingCart, X, ClipboardList } from 'lucide-react'
 import { BuscadorProducto, type BuscadorProductoRef } from '../components/pos/BuscadorProducto'
 import { GridProductosRapidos } from '../components/pos/GridProductosRapidos'
@@ -6,12 +6,19 @@ import { LineaVenta } from '../components/pos/LineaVenta'
 import { ResumenVenta } from '../components/pos/ResumenVenta'
 import { ModalCobro } from '../components/pos/ModalCobro'
 import { CuentasPanel } from '../components/pos/CuentasPanel'
+import { IndicadorPagosPendientes } from '../components/pagos/IndicadorPagosPendientes'
 import { useVentaStore, selectTotal, selectConteo } from '../stores/ventaStore'
 import { useCantidadCuentasAbiertas, sincronizarItemsCuenta, marcarCuentaCobrada } from '../hooks/useCuentasAbiertas'
 import { useSesionActual } from '../hooks/useCaja'
 import { useAuthStore } from '../stores/authStore'
 import { formatCOP } from '../utils/moneda'
 import type { CuentaAbierta, ItemCuenta } from '../db/schema'
+
+// Simulador de notificación de pago: SOLO en desarrollo. En producción import.meta.env.DEV
+// es false, la rama se elimina y el módulo no entra al bundle.
+const SimuladorNotificacion = import.meta.env.DEV
+  ? lazy(() => import('../components/pagos/SimuladorNotificacion'))
+  : null
 
 export default function POSPage() {
   const [mostrarModal,   setMostrarModal]   = useState(false)
@@ -128,6 +135,9 @@ export default function POSPage() {
           <BuscadorProducto ref={buscadorRef} />
         </div>
 
+        {/* Pagos por transferencia pendientes — solo con "Aviso de pagos" encendido (desde sm) */}
+        <IndicadorPagosPendientes variante="boton" />
+
         {/* Botón cuentas abiertas — solo dueño/encargado */}
         {puedeCuentas && (
           <button
@@ -155,6 +165,9 @@ export default function POSPage() {
           </button>
         )}
       </div>
+
+      {/* Pagos pendientes en celular: banda propia debajo del encabezado */}
+      <IndicadorPagosPendientes variante="banda" />
 
       {/* Banner de cuenta activa */}
       {cuentaActiva && (
@@ -302,6 +315,13 @@ export default function POSPage() {
           onClose={() => setMostrarModal(false)}
           onVentaExitosa={handleVentaExitosa}
         />
+      )}
+
+      {/* ── Simulador de notificación (solo desarrollo) ───────────────── */}
+      {SimuladorNotificacion && (
+        <Suspense fallback={null}>
+          <SimuladorNotificacion />
+        </Suspense>
       )}
 
       {/* ── Panel de cuentas abiertas ─────────────────────────────────── */}

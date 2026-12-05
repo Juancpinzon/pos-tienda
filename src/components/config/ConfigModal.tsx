@@ -10,6 +10,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import toast from 'react-hot-toast'
 import { ModalActivarPro } from './ModalActivarPro'
 import { ModalActivarBasico } from './ModalActivarBasico'
+import { SeccionAvisoPagos } from './SeccionAvisoPagos'
 import { supabase, supabaseConfigurado } from '../../lib/supabase'
 import { useAuthStore } from '../../stores/authStore'
 import { ConfirmDialog } from '../shared/ConfirmDialog'
@@ -555,7 +556,7 @@ function SeccionNotificaciones({
   const [activando, setActivando] = useState(false)
 
   // Solo visible para dueño
-  if (usuario?.rol !== 'dueno') return null
+  if (supabaseConfigurado && usuario?.rol !== 'dueno') return null
 
   const soportado = 'Notification' in window
 
@@ -1767,6 +1768,9 @@ export function ConfigModal({ onClose, onReiniciarTour }: ConfigModalProps) {
               setValue={setValue as (field: string, value: unknown, opts?: { shouldDirty: boolean }) => void}
               register={register as (name: string) => object}
             />
+
+            {/* Aviso de pagos por transferencia (solo dueño) — junto a Notificaciones */}
+            <SeccionAvisoPagos />
 
             {/* Domicilios y catálogo público (solo dueño + Plan Pro) */}
             {esPro && <SeccionDomicilios />}

@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { X, Banknote, BookOpen, Smartphone, CheckCircle2, AlertCircle, MessageCircle, ShoppingCart, Printer, Settings, CreditCard, FileText, MapPin } from 'lucide-react'
+import { X, Banknote, BookOpen, Smartphone, CheckCircle2, AlertCircle, MessageCircle, ShoppingCart, Printer, Settings, CreditCard, FileText, MapPin, Hourglass } from 'lucide-react'
 import { db } from '../../db/database'
 import { useVentaStore, selectTotal } from '../../stores/ventaStore'
 import { TecladoNumerico } from '../shared/TecladoNumerico'
@@ -22,6 +22,10 @@ import { siguienteConsecutivo } from '../../lib/notaVenta'
 import { ModalPedidoDomicilio } from '../domicilios/ModalPedidoDomicilio'
 import { ModalActivarBasico } from '../config/ModalActivarBasico'
 import toast from 'react-hot-toast'
+import { pantallaTrasTransferencia, estadoPagoInicial } from '../../lib/pagos/flujo'
+import { useEstadoPagoVenta } from '../../hooks/usePagosRecibidos'
+import { cruzarYAnunciarVentaNueva } from '../pagos/anunciarPago'
+import { marcarTransferenciaVerificada } from '../../hooks/useVentas'
 
 type MetodoPago = 'efectivo' | 'fiado' | 'transferencia' | 'tarjeta'
 type CanalVenta = 'mostrador' | 'domicilio'
@@ -153,9 +157,11 @@ function TabFiado({
 function TabTransferencia({
   plataforma,
   onPlataformaChange,
+  avisoPagos,
 }: {
   plataforma: PlataformaTransferencia | null
   onPlataformaChange: (p: PlataformaTransferencia) => void
+  avisoPagos: boolean
 }) {
   return (
     <div className="flex flex-col gap-4">
@@ -180,6 +186,13 @@ function TabTransferencia({
       </div>
       {!plataforma && (
         <p className="text-xs text-suave text-center">Selecciona una plataforma para continuar</p>
+      )}
+      {/* Aviso de pagos encendido: la venta no espera, queda "Esperando pago" */}
+      {avisoPagos && (
+        <div className="flex items-start gap-2 bg-primario/5 border border-primario/20 rounded-xl px-3 py-2.5 text-sm text-primario">
+          <Hourglass size={16} className="shrink-0 mt-0.5" />
+          <span>La venta se registra ya y queda <b>esperando el pago</b>. Se confirma sola cuando llegue el aviso.</span>
+        </div>
       )}
     </div>
   )
@@ -299,12 +312,15 @@ function PantallaExito({
   consecutivoNota,
   nombreCliente,
   onNuevaVenta,
+  esperandoAviso = false,
 }: {
   venta: Venta
   detalles: DetalleVenta[]
   consecutivoNota: string
   nombreCliente?: string
   onNuevaVenta: () => void
+  /** Aviso de pagos encendido y venta por transferencia: estado del pago en vivo */
+  esperandoAviso?: boolean
 }) {
   const [compartiendo,      setCompartiendo]      = useState(false)
   const [estadoImpresion,   setEstadoImpresion]   = useState<EstadoImpresion>('idle')
@@ -316,6 +332,22 @@ function PantallaExito({
   )
 
   const cambio = venta.cambio ?? 0
+
+  // Aviso de pagos (Fase 43): estado del pago en vivo, cambia solo cuando el cruce confirma
+  const estadoPagoVivo = useEstadoPagoVenta(esperandoAviso ? venta.id : undefined)
+  const pagoEsperando = esperandoAviso && (estadoPagoVivo ?? venta.estadoPago) === 'pendiente_verificacion'
+  const [confirmandoManual, setConfirmandoManual] = useState(false)
+  const confirmarManual = async () => {
+    if (!venta.id || confirmandoManual) return
+    setConfirmandoManual(true)
+    try {
+      await marcarTransferenciaVerificada(venta.id)
+    } catch {
+      toast.error('No se pudo confirmar el pago')
+    } finally {
+      setConfirmandoManual(false)
+    }
+  }
 
   // ── WhatsApp ───────────────────────────────────────────────────────────────
 
@@ -374,10 +406,14 @@ function PantallaExito({
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60">
       <div className="bg-white w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col items-center gap-0 overflow-hidden">
 
-        {/* Banda verde de éxito */}
-        <div className="w-full bg-exito py-6 flex flex-col items-center gap-2">
-          <CheckCircle2 size={52} className="text-white" strokeWidth={1.5} />
-          <p className="font-display font-bold text-2xl text-white">¡Cobrado!</p>
+        {/* Banda de éxito: ámbar mientras la transferencia espera el aviso de pago */}
+        <div className={`w-full py-6 flex flex-col items-center gap-2 ${pagoEsperando ? 'bg-advertencia' : 'bg-exito'}`}>
+          {pagoEsperando
+            ? <Hourglass size={52} className="text-white" strokeWidth={1.5} />
+            : <CheckCircle2 size={52} className="text-white" strokeWidth={1.5} />}
+          <p className="font-display font-bold text-2xl text-white">
+            {pagoEsperando ? 'Venta registrada' : esperandoAviso ? '¡Pagado!' : '¡Cobrado!'}
+          </p>
           <p className="moneda font-bold text-3xl text-white">{formatCOP(venta.total)}</p>
           {venta.tipoPago === 'efectivo' && cambio > 0 && (
             <p className="text-white/80 text-sm font-medium">Cambio: {formatCOP(cambio)}</p>
@@ -386,7 +422,10 @@ function PantallaExito({
             <p className="text-white/80 text-sm font-medium">Anotado a fiado</p>
           )}
           {venta.tipoPago === 'transferencia' && (
-            <p className="text-white/80 text-sm font-medium">{venta.notas ?? 'Transferencia'}</p>
+            <p className="text-white/80 text-sm font-medium">
+              {venta.notas ?? 'Transferencia'}
+              {esperandoAviso && (pagoEsperando ? ' · ⏳ Esperando pago' : ' · ✅ Pago confirmado')}
+            </p>
           )}
           {venta.tipoPago === 'tarjeta' && (
             <p className="text-white/80 text-sm font-medium">
@@ -397,6 +436,20 @@ function PantallaExito({
 
         {/* Acciones */}
         <div className="w-full p-5 flex flex-col gap-3">
+
+          {/* Aviso de pagos: confirmación manual de respaldo (no obliga a esperar) */}
+          {pagoEsperando && (
+            <button
+              type="button"
+              onClick={confirmarManual}
+              disabled={confirmandoManual}
+              className="w-full h-12 border-2 border-exito/40 text-exito rounded-xl font-semibold text-sm
+                         flex items-center justify-center gap-2 hover:bg-exito/5 active:scale-95 transition-all disabled:opacity-50"
+            >
+              <CheckCircle2 size={16} />
+              Ya llegó (confirmar a mano)
+            </button>
+          )}
 
           {/* Nota de venta — siempre disponible */}
           <button
@@ -533,6 +586,8 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
   const [plataforma, setPlataforma] = useState<PlataformaTransferencia | null>(null)
   const [subtipoTarjeta, setSubtipoTarjeta] = useState<SubtipoTarjeta | null>(null)
   const [tieneDatafono, setTieneDatafono] = useState(false)
+  // Aviso de pagos (Fase 43). Apagado por defecto = flujo de la Fase 38 sin cambios.
+  const [avisoPagos, setAvisoPagos] = useState(false)
   const [estado, setEstado] = useState<EstadoModal>('seleccion')
   const [mensajeError, setMensajeError] = useState('')
   // Canal de venta (mostrador / domicilio)
@@ -551,7 +606,10 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
 
   // Leer config una sola vez al montar
   useEffect(() => {
-    obtenerConfig().then((cfg) => setTieneDatafono(cfg.tieneDatafono ?? false))
+    obtenerConfig().then((cfg) => {
+      setTieneDatafono(cfg.tieneDatafono ?? false)
+      setAvisoPagos(cfg.avisoPagosActivo === true)
+    })
   }, [])
 
   // Resetear sub-selecciones al cambiar método de pago
@@ -609,6 +667,10 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
 
       let ventaId!: number
       let clienteId: number | undefined = undefined
+      // Hora de la venta: se toma DENTRO de la transacción, justo antes de guardarla. La transacción
+      // usa `ventas` igual que la de un pago que llega, así que no se intercalan: un pago llegado antes
+      // de esta hora lo encuentra el cruce al guardar (b) y uno posterior encuentra la venta (a).
+      let creadaEnVenta = ahora
 
       await db.transaction(
         'rw',
@@ -631,6 +693,7 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
 
           // Guardar la venta
           const recibido = metodo === 'efectivo' ? parsearEntero(billete) : undefined
+          creadaEnVenta = new Date()
           ventaId = (await db.ventas.add({
             sesionCajaId,
             clienteId,
@@ -643,10 +706,10 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
             cambio: recibido !== undefined ? recibido - total : undefined,
             canal: canal,
             estado: 'completada',
-            // Transferencias inician como "pendiente_verificacion" — el tendero confirma después
-            estadoPago: metodo === 'transferencia' ? 'pendiente_verificacion' : undefined,
+            // Transferencias inician como "pendiente_verificacion" (esperando), con o sin aviso de pagos
+            estadoPago: estadoPagoInicial(metodo),
             notas: metodo === 'transferencia' && plataforma ? plataforma : undefined,
-            creadaEn: ahora,
+            creadaEn: creadaEnVenta,
           })) as number
 
           // Guardar detalles
@@ -671,6 +734,13 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
           }
         }
       )
+
+      // Aviso de pagos ENCENDIDO: el pago pudo llegar ANTES que la venta. Se busca apenas la venta
+      // quedó guardada y sin esperar: la venta ya está registrada pase lo que pase con el cruce,
+      // y un error en los pasos siguientes (stock, consecutivo) no impide buscar el pago.
+      if (metodo === 'transferencia' && avisoPagos) {
+        void cruzarYAnunciarVentaNueva(ventaId)
+      }
 
       // Actualizar la deuda del cliente DESPUÉS de que la transacción hace commit.
       // modify() es atómico: lee, modifica y escribe en una sola operación,
@@ -715,10 +785,10 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
         efectivoRecibido: recibido,
         cambio: recibido !== undefined ? recibido - total : undefined,
         canal: canal,
-        estadoPago: metodo === 'transferencia' ? 'pendiente_verificacion' : undefined,
+        estadoPago: estadoPagoInicial(metodo),
         notas: metodo === 'transferencia' && plataforma ? plataforma : undefined,
         estado: 'completada',
-        creadaEn: ahora,
+        creadaEn: creadaEnVenta,
       })
       // Generar consecutivo de nota de venta
       const { codigo: codNota } = await siguienteConsecutivo()
@@ -745,7 +815,10 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
 
   // ── Pantalla de verificación de transferencia (antes de éxito) ───────────────
 
-  if (estado === 'exito' && ventaGuardada?.tipoPago === 'transferencia' && ventaGuardada.estadoPago === 'pendiente_verificacion') {
+  // Con el aviso de pagos APAGADO queda igual que en la Fase 38 (decisión de Juan, D2)
+  const flujoTransferencia = pantallaTrasTransferencia(avisoPagos)
+
+  if (estado === 'exito' && ventaGuardada?.tipoPago === 'transferencia' && ventaGuardada.estadoPago === 'pendiente_verificacion' && flujoTransferencia === 'verificacion_manual') {
     return (
       <PantallaVerificacion
         ventaId={ventaGuardada.id!}
@@ -768,6 +841,7 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
           consecutivoNota={consecutivoNota}
           nombreCliente={nombreClienteGuardado}
           onNuevaVenta={onClose}
+          esperandoAviso={ventaGuardada.tipoPago === 'transferencia' && flujoTransferencia === 'esperando_aviso'}
         />
         {/* Modal domicilio se abre sobre PantallaExito cuando el canal es domicilio */}
         {mostrarModalDomicilio && ventaGuardada.id !== undefined && (
@@ -898,7 +972,7 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
             <TabFiado clienteFiado={clienteFiado} total={total} onClienteChange={setClienteFiado} />
           )}
           {metodo === 'transferencia' && (
-            <TabTransferencia plataforma={plataforma} onPlataformaChange={setPlataforma} />
+            <TabTransferencia plataforma={plataforma} onPlataformaChange={setPlataforma} avisoPagos={avisoPagos} />
           )}
           {metodo === 'tarjeta' && (
             <TabTarjeta subtipo={subtipoTarjeta} onSubtipoChange={setSubtipoTarjeta} />
