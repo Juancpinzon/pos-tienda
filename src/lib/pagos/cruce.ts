@@ -122,6 +122,32 @@ export function pagosCandidatosParaVenta(
 }
 
 /**
+ * Pagos RIVALES de una venta para la regla de pareja única: sin cruzar, mismo monto y a la
+ * ventana o menos de la venta, ANTES o DESPUÉS de ella. Si hay otro pago así además del que
+ * se iba a cruzar, no se sabe cuál es: elige el encargado. El más reciente primero.
+ * `llegaronAntesDe`: solo pagos recibidos estrictamente antes de esa hora (en el sentido (a),
+ * los que ya existían cuando llegó el pago nuevo).
+ */
+export function pagosRivalesDeVenta(
+  venta: VentaParaCruce,
+  pagos: PagoRecibido[],
+  ventanaMin: number,
+  excluirPagoId: number,
+  llegaronAntesDe?: Date,
+): PagoRecibido[] {
+  return pagos
+    .filter((p) =>
+      p.id !== undefined &&
+      p.id !== excluirPagoId &&
+      p.estado === 'sin_cruzar' &&
+      p.monto === venta.total &&
+      cercaEnTiempo(venta.creadaEn, p.recibidoEn, ventanaMin) &&
+      (llegaronAntesDe === undefined || p.recibidoEn.getTime() < llegaronAntesDe.getTime()),
+    )
+    .sort((a, b) => b.recibidoEn.getTime() - a.recibidoEn.getTime())
+}
+
+/**
  * Ventas que le sirven a un pago en cualquiera de los dos sentidos (para el panel y el desempate):
  * mismas reglas de candidata, con |creadaEn − recibidoEn| ≤ ventana. La más reciente primero.
  */

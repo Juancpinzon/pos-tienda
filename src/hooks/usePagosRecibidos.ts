@@ -15,6 +15,7 @@ import {
   decidirCruceVenta,
   normalizarVentanaMin,
   pagosCandidatosParaVenta,
+  pagosRivalesDeVenta,
   ventasCercanasAPago,
 } from '../lib/pagos/cruce'
 
@@ -160,10 +161,19 @@ function pagosSinCruzarDeMonto(monto: number): Promise<PagoRecibido[]> {
   return db.pagosRecibidos.where('[estado+monto]').equals(['sin_cruzar', monto]).toArray()
 }
 
-/** Sentido (a): ventas candidatas para un pago que acaba de llegar (creadas en la ventana ANTES del pago). */
-async function buscarCandidatas(monto: number, recibidoEn: Date, ventanaMin: number): Promise<Venta[]> {
+/**
+ * Sentido (a): ventas candidatas para un pago que acaba de llegar: creadas en la ventana ANTES
+ * del pago y, además, las guardadas DESPUÉS de la hora del pago pero antes de procesarlo
+ * (`procesadoEn`, también dentro de la ventana). Esas últimas existen cuando la hora del pago se
+ * tomó antes de que entrara a la base (notificación con retraso, o una venta guardada en ese
+ * instante): el cruce al guardar la venta (b) no lo vio porque el pago aún no estaba.
+ */
+async function buscarCandidatas(monto: number, recibidoEn: Date, ventanaMin: number, procesadoEn: Date): Promise<Venta[]> {
   const { esperando, conPago } = await ventasEsperandoDeMonto(monto)
-  return candidatasParaPago({ monto, recibidoEn }, esperando, ventanaMin, conPago)
+  const antes = candidatasParaPago({ monto, recibidoEn }, esperando, ventanaMin, conPago)
+  const despues = ventasCercanasAPago({ monto, recibidoEn }, esperando, ventanaMin, conPago)
+    .filter((v) => v.creadaEn.getTime() > recibidoEn.getTime() && v.creadaEn.getTime() <= procesadoEn.getTime())
+  return [...despues, ...antes].sort((a, b) => b.creadaEn.getTime() - a.creadaEn.getTime())
 }
 
 /** Ventas que le sirven a un pago en cualquiera de los dos sentidos (panel y desempate). */
@@ -209,13 +219,15 @@ export async function ingresarNotificacion(
       recibidoEn,
       sesionCajaId: await obtenerSesionAbiertaId(),
     })
-    const candidatas = await buscarCandidatas(detectado.monto, recibidoEn, config.ventanaMin)
+    const candidatas = await buscarCandidatas(detectado.monto, recibidoEn, config.ventanaMin, new Date())
     const decision = decidirCruce(candidatas)
     if (decision.tipo === 'unica') {
-      // Pareja única también del lado de la venta: si otro pago sin cruzar del mismo monto llegó
-      // ANTES de esa venta dentro de su ventana (sentido b), no se sabe cuál es: elige el encargado.
-      const otrosPagos = pagosCandidatosParaVenta(candidatas[0], await pagosSinCruzarDeMonto(detectado.monto), config.ventanaMin)
-        .filter((p) => p.id !== pagoId)
+      // Pareja única también del lado de la venta: si otro pago sin cruzar del mismo monto, que
+      // llegó antes que este, está a la ventana o menos de esa venta (antes o después de ella),
+      // no se sabe cuál es: elige el encargado.
+      const otrosPagos = pagosRivalesDeVenta(
+        candidatas[0], await pagosSinCruzarDeMonto(detectado.monto), config.ventanaMin, pagoId, recibidoEn,
+      )
       if (otrosPagos.length > 0) {
         return { tipo: 'empate' as const, pagoId, ventaIds: [decision.ventaId], monto: detectado.monto }
       }
@@ -252,10 +264,18 @@ export async function cruzarVentaNueva(ventaId: number): Promise<ResultadoCruceV
     if (!venta || !ventaEsperandoPago(venta) || (await ventaTienePagoAsignado(ventaId))) return { tipo: 'no_aplica' }
 
     const monto = venta.total
-    const pagos = pagosCandidatosParaVenta(venta, await pagosSinCruzarDeMonto(monto), config.ventanaMin)
+    const sinCruzar = await pagosSinCruzarDeMonto(monto)
+    const pagos = pagosCandidatosParaVenta(venta, sinCruzar, config.ventanaMin)
     const decision = decidirCruceVenta(pagos)
     if (decision.tipo === 'sin_coincidencia') return { tipo: 'sin_coincidencia', ventaId, monto }
     if (decision.tipo === 'empate') return { tipo: 'empate', ventaId, pagoIds: decision.pagoIds, monto }
+
+    // Pareja única del lado de la venta: ¿otro pago sin cruzar cerca de ella, aunque haya llegado
+    // DESPUÉS (por ejemplo uno que quedó en empate)? Entonces no se sabe cuál es: elige el encargado.
+    const otrosPagos = pagosRivalesDeVenta(venta, sinCruzar, config.ventanaMin, decision.pagoId)
+    if (otrosPagos.length > 0) {
+      return { tipo: 'empate', ventaId, pagoIds: [decision.pagoId, ...otrosPagos.map((p) => p.id as number)], monto }
+    }
 
     // Pareja única también del lado del pago: ¿otra venta esperando cerca de ese pago?
     const rivales = (await buscarVentasCercanas(monto, pagos[0].recibidoEn, config.ventanaMin))

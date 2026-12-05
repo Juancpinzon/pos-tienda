@@ -667,6 +667,10 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
 
       let ventaId!: number
       let clienteId: number | undefined = undefined
+      // Hora de la venta: se toma DENTRO de la transacción, justo antes de guardarla. La transacción
+      // usa `ventas` igual que la de un pago que llega, así que no se intercalan: un pago llegado antes
+      // de esta hora lo encuentra el cruce al guardar (b) y uno posterior encuentra la venta (a).
+      let creadaEnVenta = ahora
 
       await db.transaction(
         'rw',
@@ -689,6 +693,7 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
 
           // Guardar la venta
           const recibido = metodo === 'efectivo' ? parsearEntero(billete) : undefined
+          creadaEnVenta = new Date()
           ventaId = (await db.ventas.add({
             sesionCajaId,
             clienteId,
@@ -704,7 +709,7 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
             // Transferencias inician como "pendiente_verificacion" (esperando), con o sin aviso de pagos
             estadoPago: estadoPagoInicial(metodo),
             notas: metodo === 'transferencia' && plataforma ? plataforma : undefined,
-            creadaEn: ahora,
+            creadaEn: creadaEnVenta,
           })) as number
 
           // Guardar detalles
@@ -729,6 +734,13 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
           }
         }
       )
+
+      // Aviso de pagos ENCENDIDO: el pago pudo llegar ANTES que la venta. Se busca apenas la venta
+      // quedó guardada y sin esperar: la venta ya está registrada pase lo que pase con el cruce,
+      // y un error en los pasos siguientes (stock, consecutivo) no impide buscar el pago.
+      if (metodo === 'transferencia' && avisoPagos) {
+        void cruzarYAnunciarVentaNueva(ventaId)
+      }
 
       // Actualizar la deuda del cliente DESPUÉS de que la transacción hace commit.
       // modify() es atómico: lee, modifica y escribe en una sola operación,
@@ -776,7 +788,7 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
         estadoPago: estadoPagoInicial(metodo),
         notas: metodo === 'transferencia' && plataforma ? plataforma : undefined,
         estado: 'completada',
-        creadaEn: ahora,
+        creadaEn: creadaEnVenta,
       })
       // Generar consecutivo de nota de venta
       const { codigo: codNota } = await siguienteConsecutivo()
@@ -795,12 +807,6 @@ export function ModalCobro({ onClose, onVentaExitosa }: ModalCobroProps) {
         setMostrarModalDomicilio(true)
       }
       setEstado('exito')
-
-      // Aviso de pagos ENCENDIDO: el pago pudo llegar ANTES que la venta. Se busca después de
-      // guardar y sin esperar: la venta ya está registrada pase lo que pase con el cruce.
-      if (metodo === 'transferencia' && avisoPagos) {
-        void cruzarYAnunciarVentaNueva(ventaId)
-      }
     } catch (err) {
       setMensajeError(err instanceof Error ? err.message : 'Error desconocido')
       setEstado('error')

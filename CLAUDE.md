@@ -599,20 +599,24 @@ después de cobrar sale `PantallaVerificacion` con "Sí, llegó" / "Verificar de
    → parser.ts extrae { fuente, monto } (monto entero COP). Si no reconoce el texto, se ignora.
    → Se guarda un PagoRecibido(estado='sin_cruzar').
 3. El cruce corre en DOS eventos (cualquiera de los dos puede llegar primero):
-   (a) AL LLEGAR UN PAGO (hora p) — ingresarNotificacion:
-       busca ventas esperando creadas en  p − ventanaCruceMin ≤ creadaEn ≤ p
-       → Una candidata y NINGÚN otro pago sin cruzar del mismo monto que le sirva a esa venta
-         (regla del sentido b): se cruza (PagoRecibido.estado='cruzado', ventaId) y la venta
-         pasa a 'verificado'. Se anuncia: "Venta pagada, 85000 pesos".
-       → Varias, o una que otro pago anterior también podría pagar (empate): el pago queda
+   (a) AL LLEGAR UN PAGO (hora p, procesado a la hora "ahora") — ingresarNotificacion:
+       busca ventas esperando creadas en  p − ventanaCruceMin ≤ creadaEn ≤ p, y también las
+       creadas en  p < creadaEn ≤ min(p + ventanaCruceMin, ahora)  (ventas guardadas después de
+       la hora del pago pero antes de que el pago entrara a la base: su cruce (b) no lo vio)
+       → Una candidata y NINGÚN otro pago sin cruzar del mismo monto (llegado antes que este) a
+         ≤ ventana de esa venta, antes o después de ella: se cruza (PagoRecibido.estado='cruzado',
+         ventaId) y la venta pasa a 'verificado'. Se anuncia: "Venta pagada, 85000 pesos".
+       → Varias, o una que otro pago sin cruzar también podría pagar (empate): el pago queda
          'sin_cruzar' y el encargado ELIGE la venta en el modal de desempate
          (Nequi no envía el nombre del pagador: no hay otra forma de desempatar).
        → Ninguna: el pago queda 'sin_cruzar'. Se anuncia "Recibiste 85000 pesos".
    (b) AL GUARDAR UNA VENTA POR TRANSFERENCIA (hora v) — cruzarVentaNueva, desde ModalCobro,
-       después de guardar y sin esperarlo (la venta nunca espera al cruce):
+       apenas la venta queda guardada y sin esperarlo (la venta nunca espera al cruce).
+       v se toma DENTRO de la transacción que guarda la venta, justo antes de guardarla.
        busca pagos 'sin_cruzar' del mismo monto recibidos en  v − ventanaCruceMin ≤ recibidoEn ≤ v
        (el pago nunca puede ser más viejo que la ventana respecto a la venta)
-       → Un pago y NINGUNA otra venta esperando a ≤ ventana de ese pago: se cruza y se anuncia.
+       → Un pago, NINGÚN otro pago sin cruzar a ≤ ventana de la venta (antes o después de ella)
+         y NINGUNA otra venta esperando a ≤ ventana de ese pago: se cruza y se anuncia.
        → Varios pagos, o un pago que también le sirve a otra venta (empate): no cruza; la venta
          queda esperando y se avisa "elige en Pagos pendientes" (sin voz).
        → Ninguno: la venta sigue "Esperando pago" (no se anuncia nada).
