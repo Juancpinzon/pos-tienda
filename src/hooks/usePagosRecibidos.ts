@@ -9,7 +9,14 @@ import { liveQuery } from 'dexie'
 import { db } from '../db/database'
 import type { PagoRecibido, Venta } from '../db/schema'
 import { parsearNotificacion, type NotificacionEntrante } from '../lib/pagos/parser'
-import { candidatasParaPago, decidirCruce, normalizarVentanaMin } from '../lib/pagos/cruce'
+import {
+  candidatasParaPago,
+  decidirCruce,
+  decidirCruceVenta,
+  normalizarVentanaMin,
+  pagosCandidatosParaVenta,
+  ventasCercanasAPago,
+} from '../lib/pagos/cruce'
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
@@ -142,11 +149,41 @@ async function ventasConPagoAsignado(ventaIds: number[]): Promise<Set<number>> {
   return new Set(pagos.map((p) => p.ventaId as number))
 }
 
-/** Ventas candidatas para un pago (monto exacto + ventana). Usa el índice [estadoPago+total]. */
-async function buscarCandidatas(monto: number, recibidoEn: Date, ventanaMin: number): Promise<Venta[]> {
+/** Ventas esperando con ese monto (índice [estadoPago+total]) y las que ya tienen pago. */
+async function ventasEsperandoDeMonto(monto: number): Promise<{ esperando: Venta[]; conPago: Set<number> }> {
   const esperando = await db.ventas.where('[estadoPago+total]').equals(['pendiente_verificacion', monto]).toArray()
-  const conPago = await ventasConPagoAsignado(esperando.map((v) => v.id as number))
+  return { esperando, conPago: await ventasConPagoAsignado(esperando.map((v) => v.id as number)) }
+}
+
+/** Pagos sin cruzar de ese monto (índice [estado+monto]). */
+function pagosSinCruzarDeMonto(monto: number): Promise<PagoRecibido[]> {
+  return db.pagosRecibidos.where('[estado+monto]').equals(['sin_cruzar', monto]).toArray()
+}
+
+/** Sentido (a): ventas candidatas para un pago que acaba de llegar (creadas en la ventana ANTES del pago). */
+async function buscarCandidatas(monto: number, recibidoEn: Date, ventanaMin: number): Promise<Venta[]> {
+  const { esperando, conPago } = await ventasEsperandoDeMonto(monto)
   return candidatasParaPago({ monto, recibidoEn }, esperando, ventanaMin, conPago)
+}
+
+/** Ventas que le sirven a un pago en cualquiera de los dos sentidos (panel y desempate). */
+async function buscarVentasCercanas(monto: number, recibidoEn: Date, ventanaMin: number): Promise<Venta[]> {
+  const { esperando, conPago } = await ventasEsperandoDeMonto(monto)
+  return ventasCercanasAPago({ monto, recibidoEn }, esperando, ventanaMin, conPago)
+}
+
+/**
+ * Ventas esperando del mismo monto en la caja abierta pero FUERA de la ventana: el encargado
+ * puede elegirlas a mano si sabe que son esas (el cruce automático nunca las toma).
+ */
+async function buscarVentasFueraDeVentana(monto: number, cercanas: Venta[]): Promise<Venta[]> {
+  const sesionId = await obtenerSesionAbiertaId()
+  if (!sesionId) return []
+  const { esperando, conPago } = await ventasEsperandoDeMonto(monto)
+  const yaListadas = new Set(cercanas.map((v) => v.id))
+  return esperando
+    .filter((v) => v.sesionCajaId === sesionId && ventaEsperandoPago(v) && !conPago.has(v.id as number) && !yaListadas.has(v.id))
+    .sort((a, b) => b.creadaEn.getTime() - a.creadaEn.getTime())
 }
 
 /**
@@ -172,8 +209,16 @@ export async function ingresarNotificacion(
       recibidoEn,
       sesionCajaId: await obtenerSesionAbiertaId(),
     })
-    const decision = decidirCruce(await buscarCandidatas(detectado.monto, recibidoEn, config.ventanaMin))
+    const candidatas = await buscarCandidatas(detectado.monto, recibidoEn, config.ventanaMin)
+    const decision = decidirCruce(candidatas)
     if (decision.tipo === 'unica') {
+      // Pareja única también del lado de la venta: si otro pago sin cruzar del mismo monto llegó
+      // ANTES de esa venta dentro de su ventana (sentido b), no se sabe cuál es: elige el encargado.
+      const otrosPagos = pagosCandidatosParaVenta(candidatas[0], await pagosSinCruzarDeMonto(detectado.monto), config.ventanaMin)
+        .filter((p) => p.id !== pagoId)
+      if (otrosPagos.length > 0) {
+        return { tipo: 'empate' as const, pagoId, ventaIds: [decision.ventaId], monto: detectado.monto }
+      }
       await asignarPagoAVenta(pagoId, decision.ventaId)
       return { tipo: 'cruzado' as const, pagoId, ventaId: decision.ventaId, monto: detectado.monto }
     }
@@ -184,12 +229,56 @@ export async function ingresarNotificacion(
   })
 }
 
-/** Candidatas actuales para un pago sin cruzar (para el modal de desempate). */
+export type ResultadoCruceVenta =
+  | { tipo: 'aviso_apagado' }                                    // "Aviso de pagos" apagado: no se toca nada
+  | { tipo: 'no_aplica' }                                        // No es una venta esperando pago (o ya tiene uno)
+  | { tipo: 'sin_coincidencia'; ventaId: number; monto: number } // Sigue esperando el pago
+  | { tipo: 'cruzado'; pagoId: number; ventaId: number; monto: number }
+  | { tipo: 'empate'; ventaId: number; pagoIds: number[]; monto: number }
+
+/**
+ * Sentido (b): se acaba de guardar una venta a transferencia y el pago pudo llegar ANTES.
+ * Busca pagos sin cruzar del mismo monto recibidos en [creadaEn - ventana, creadaEn].
+ * Cruza solo si hay uno y ese pago no le sirve también a otra venta esperando.
+ * Con el aviso apagado no lee ni escribe nada más. Atómico con el sentido (a): las dos
+ * transacciones usan ventas + pagosRecibidos en 'rw', así que no corren a la vez.
+ */
+export async function cruzarVentaNueva(ventaId: number): Promise<ResultadoCruceVenta> {
+  const config = await obtenerConfigAviso()
+  if (!config.activo) return { tipo: 'aviso_apagado' }
+
+  return db.transaction('rw', [db.pagosRecibidos, db.ventas], async (): Promise<ResultadoCruceVenta> => {
+    const venta = await db.ventas.get(ventaId)
+    if (!venta || !ventaEsperandoPago(venta) || (await ventaTienePagoAsignado(ventaId))) return { tipo: 'no_aplica' }
+
+    const monto = venta.total
+    const pagos = pagosCandidatosParaVenta(venta, await pagosSinCruzarDeMonto(monto), config.ventanaMin)
+    const decision = decidirCruceVenta(pagos)
+    if (decision.tipo === 'sin_coincidencia') return { tipo: 'sin_coincidencia', ventaId, monto }
+    if (decision.tipo === 'empate') return { tipo: 'empate', ventaId, pagoIds: decision.pagoIds, monto }
+
+    // Pareja única también del lado del pago: ¿otra venta esperando cerca de ese pago?
+    const rivales = (await buscarVentasCercanas(monto, pagos[0].recibidoEn, config.ventanaMin))
+      .filter((v) => v.id !== ventaId)
+    if (rivales.length > 0) return { tipo: 'empate', ventaId, pagoIds: [decision.pagoId], monto }
+
+    await asignarPagoAVenta(decision.pagoId, ventaId)
+    return { tipo: 'cruzado', pagoId: decision.pagoId, ventaId, monto }
+  })
+}
+
+/** Ventas que le sirven a un pago sin cruzar, en los dos sentidos (para el modal de desempate). */
 export async function obtenerCandidatasDePago(pagoId: number): Promise<Venta[]> {
   const pago = await db.pagosRecibidos.get(pagoId)
   if (!pago || pago.estado !== 'sin_cruzar') return []
   const { ventanaMin } = await obtenerConfigAviso()
-  return buscarCandidatas(pago.monto, pago.recibidoEn, ventanaMin)
+  return buscarVentasCercanas(pago.monto, pago.recibidoEn, ventanaMin)
+}
+
+/** Pago sin cruzar con sus ventas posibles: dentro de la ventana y, aparte, fuera de ella. */
+async function pagoConCandidatas(pago: PagoRecibido, ventanaMin: number): Promise<PagoConCandidatas> {
+  const candidatas = await buscarVentasCercanas(pago.monto, pago.recibidoEn, ventanaMin)
+  return { pago, candidatas, fueraDeVentana: await buscarVentasFueraDeVentana(pago.monto, candidatas) }
 }
 
 // ─── Lectura no reactiva ──────────────────────────────────────────────────────
@@ -273,7 +362,8 @@ export function useEstadoPagoVenta(ventaId: number | undefined): Venta['estadoPa
 
 export interface PagoConCandidatas {
   pago: PagoRecibido
-  candidatas: Venta[] // 0 = no hay venta que cuadre; 2+ = empate (elige el encargado)
+  candidatas: Venta[]     // Dentro de la ventana (en los dos sentidos). 2+ = empate (elige el encargado)
+  fueraDeVentana: Venta[] // Mismo monto, esperando, en la caja abierta, pero lejos en el tiempo: solo a mano
 }
 
 /** Pagos sin cruzar con sus ventas candidatas actuales (indicador de pendientes). */
@@ -285,7 +375,7 @@ export function usePagosSinCruzarConCandidatas(): PagoConCandidatas[] {
       pagos.sort((a, b) => b.recibidoEn.getTime() - a.recibidoEn.getTime())
       const res: PagoConCandidatas[] = []
       for (const pago of pagos) {
-        res.push({ pago, candidatas: await buscarCandidatas(pago.monto, pago.recibidoEn, ventanaMin) })
+        res.push(await pagoConCandidatas(pago, ventanaMin))
       }
       return res
     },
@@ -301,7 +391,8 @@ export function useDesempate(pagoId: number | undefined): PagoConCandidatas | nu
       if (!pagoId) return null
       const pago = await db.pagosRecibidos.get(pagoId)
       if (!pago || pago.estado !== 'sin_cruzar') return null
-      return { pago, candidatas: await obtenerCandidatasDePago(pagoId) }
+      const { ventanaMin } = await obtenerConfigAviso()
+      return pagoConCandidatas(pago, ventanaMin)
     },
     [pagoId],
     undefined as PagoConCandidatas | null | undefined,
