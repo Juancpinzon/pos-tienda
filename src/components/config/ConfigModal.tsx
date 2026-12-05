@@ -556,7 +556,7 @@ function SeccionNotificaciones({
   const [activando, setActivando] = useState(false)
 
   // Solo visible para dueño
-  if (usuario?.rol !== 'dueno') return null
+  if (supabaseConfigurado && usuario?.rol !== 'dueno') return null
 
   const soportado = 'Notification' in window
 
