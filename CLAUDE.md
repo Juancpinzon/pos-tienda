@@ -134,7 +134,7 @@ pos-tienda/
 │   │   ├── notificaciones.ts      # Lógica de notificaciones
 │   │   └── pagos/                 # Aviso de pagos por transferencia (Fase 43, lógica pura)
 │   │       ├── parser.ts          # (paquete, título, texto) → { fuente, monto } — regla Nequi
-│   │       ├── cruce.ts           # Pago ↔ venta por monto exacto + ventana de tiempo
+│   │       ├── cruce.ts           # Pago ↔ venta por monto exacto + ventana, en los dos sentidos (pago o venta primero)
 │   │       ├── anuncio.ts         # Frase propia "Venta pagada, X pesos" + voz del navegador
 │   │       └── flujo.ts           # Qué pantalla sigue a una venta por transferencia
 │   ├── components/
@@ -598,17 +598,41 @@ después de cobrar sale `PantallaVerificacion` con "Sí, llegó" / "Verificar de
 2. Llega la notificación del banco (Paso A: simulador de desarrollo; Paso B: lector nativo Android)
    → parser.ts extrae { fuente, monto } (monto entero COP). Si no reconoce el texto, se ignora.
    → Se guarda un PagoRecibido(estado='sin_cruzar').
-3. cruce.ts busca ventas candidatas:
-   tipoPago='transferencia', estado='completada', estadoPago='pendiente_verificacion',
-   sin PagoRecibido asignado, total === monto (exacto), y
-   recibidoEn − ventanaCruceMin ≤ creadaEn ≤ recibidoEn  (ventana default 10 min, rango 5–60)
-   → Una candidata: se cruza (PagoRecibido.estado='cruzado', ventaId) y la venta pasa a 'verificado'.
-     Se anuncia: "Venta pagada, 85000 pesos".
-   → Varias (empate): el pago queda 'sin_cruzar' y el encargado ELIGE la venta en el modal de desempate
-     (Nequi no envía el nombre del pagador: no hay otra forma de desempatar).
-   → Ninguna: el pago queda 'sin_cruzar'. Se anuncia "Recibiste 85000 pesos".
+3. El cruce corre en DOS eventos (cualquiera de los dos puede llegar primero):
+   (a) AL LLEGAR UN PAGO (hora p) — ingresarNotificacion:
+       busca ventas esperando creadas en  p − ventanaCruceMin ≤ creadaEn ≤ p
+       → Una candidata y NINGÚN otro pago sin cruzar del mismo monto que le sirva a esa venta
+         (regla del sentido b): se cruza (PagoRecibido.estado='cruzado', ventaId) y la venta
+         pasa a 'verificado'. Se anuncia: "Venta pagada, 85000 pesos".
+       → Varias, o una que otro pago anterior también podría pagar (empate): el pago queda
+         'sin_cruzar' y el encargado ELIGE la venta en el modal de desempate
+         (Nequi no envía el nombre del pagador: no hay otra forma de desempatar).
+       → Ninguna: el pago queda 'sin_cruzar'. Se anuncia "Recibiste 85000 pesos".
+   (b) AL GUARDAR UNA VENTA POR TRANSFERENCIA (hora v) — cruzarVentaNueva, desde ModalCobro,
+       después de guardar y sin esperarlo (la venta nunca espera al cruce):
+       busca pagos 'sin_cruzar' del mismo monto recibidos en  v − ventanaCruceMin ≤ recibidoEn ≤ v
+       (el pago nunca puede ser más viejo que la ventana respecto a la venta)
+       → Un pago y NINGUNA otra venta esperando a ≤ ventana de ese pago: se cruza y se anuncia.
+       → Varios pagos, o un pago que también le sirve a otra venta (empate): no cruza; la venta
+         queda esperando y se avisa "elige en Pagos pendientes" (sin voz).
+       → Ninguno: la venta sigue "Esperando pago" (no se anuncia nada).
+   Reglas comunes de los dos eventos:
+   - Ventas elegibles: tipoPago='transferencia', estado='completada',
+     estadoPago='pendiente_verificacion', sin PagoRecibido asignado.
+   - Monto exacto en enteros COP (total === monto). Ventana ventanaCruceMin: 10 min por defecto,
+     5 a 60; los límites exactos cuentan como dentro.
+   - Solo se cruza solo si la pareja es única de los dos lados; si hay duda, elige el encargado.
+   - Aviso APAGADO: ninguno de los dos eventos toca ventas ni pagos (solo leen la configuración
+     y devuelven 'aviso_apagado'; ModalCobro ni siquiera llama a cruzarVentaNueva).
+   - Atómico: los dos eventos y el desempate corren en transacciones rw sobre ventas +
+     pagosRecibidos, y asignarPagoAVenta revalida todo antes de escribir: nunca un pago
+     queda en dos ventas ni una venta con dos pagos.
 4. El indicador de pendientes del POS muestra ventas esperando, pagos sin cruzar y empates.
    Desde ahí: confirmar a mano, elegir venta o descartar un pago.
+   - "Elegir venta" lista las ventas a ≤ ventana del pago, antes O después de él.
+   - Si no hay ninguna ("Sin venta que cuadre") pero hay ventas del mismo valor esperando en la
+     caja abierta, también se pueden elegir A MANO (fuera de la ventana, con advertencia).
+     El cruce automático nunca las toma.
 5. Cierre de caja (con el aviso encendido): transferencias confirmadas, esperando y pagos sin cruzar.
 ```
 
@@ -1035,6 +1059,7 @@ Paso A = solo React + Dexie, nada nativo.
 - Indicador de pendientes: botón en la fila del buscador desde `sm`; en celular es una banda propia debajo del encabezado (`variante="banda"`) para no montarse sobre "Sin registrar"
 - "Solo dueño" sin Supabase = acceso total (igual que el resto de la app offline)
 - Simulador de notificación solo en desarrollo (`import.meta.env.DEV` + `lazy()`); comprobado ausente en `dist/`
+- Pago antes de la venta (segunda decisión de Juan, 2026-12-05): el cruce corre al llegar el pago Y al guardar la venta (`cruzarVentaNueva`); ver Flujo 7, paso 3
 - Pendiente para el Paso C: `sync.ts` no sube `estadoPago` ni `pagosRecibidos`
 
 # Fase 27: Módulo de Empleados y Nómina Básica
