@@ -312,9 +312,18 @@ function RutaProtegida({ children }: { children: React.ReactNode }) {
   const usuario = useAuthStore((s) => s.usuario)
   const location = useLocation()
 
-  if (!usuario) return null
+  // Con Supabase configurado, sin usuario no se muestra nada (el auth gate de App
+  // ya lo manda al login). Sin Supabase (modo offline puro) no hay usuarios:
+  // acceso total como dueño, igual que el resto de la app (rol por defecto 'dueno').
+  if (!usuario && supabaseConfigurado) return null
 
-  if (!puedeAcceder(usuario.rol, location.pathname)) {
+  // /multi-tienda exige Supabase (el menú tampoco la muestra sin él)
+  if (!supabaseConfigurado && location.pathname === '/multi-tienda') {
+    return <Navigate to="/" replace />
+  }
+
+  const rol: RolUsuario = usuario?.rol ?? 'dueno'
+  if (!puedeAcceder(rol, location.pathname)) {
     return <Navigate to="/" replace />
   }
 
