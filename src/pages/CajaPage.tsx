@@ -267,33 +267,17 @@ export default function CajaPage() {
                     />
                   )}
 
-                  {/* ── Transferencias ventas ── */}
-                  {avisoPagos ? (
-                    <>
-                      <FilaDesglose
-                        icon={<Smartphone size={14} />}
-                        label={`📱 Transferencias confirmadas (${transf.confirmadas.cantidad})`}
-                        valor={transf.confirmadas.total}
-                        color="text-primario"
-                        siempre
-                      />
-                      <FilaDesglose
-                        icon={<Hourglass size={14} />}
-                        label={`⏳ Transferencias esperando pago (${transf.esperando.cantidad})`}
-                        valor={transf.esperando.total}
-                        color="text-advertencia"
-                        siempre
-                      />
-                    </>
-                  ) : (
-                    <FilaDesglose
-                      icon={<Smartphone size={14} />}
-                      label="📱 Transferencias ventas"
-                      valor={resumen.totalTransferencia}
-                      color="text-primario"
-                      siempre
-                    />
-                  )}
+                  {/* ── Transferencias ventas ──
+                      Con el aviso encendido: total, desglose por plataforma (suma el total) y
+                      después el estado (confirmadas + esperando = total), para que no parezca
+                      que las plataformas son solo de las que esperan. */}
+                  <FilaDesglose
+                    icon={<Smartphone size={14} />}
+                    label={avisoPagos ? '📱 Transferencias (total)' : '📱 Transferencias ventas'}
+                    valor={resumen.totalTransferencia}
+                    color="text-primario"
+                    siempre
+                  />
                   {/* Sub-filas por plataforma */}
                   {desglosePlatformas && resumen.totalTransferencia > 0 && (
                     <>
@@ -315,6 +299,24 @@ export default function CajaPage() {
                           <span className="moneda text-xs text-suave font-medium">{formatCOP(desglosePlatformas.dale)}</span>
                         </div>
                       )}
+                    </>
+                  )}
+                  {avisoPagos && (
+                    <>
+                      <FilaDesglose
+                        icon={<Smartphone size={14} />}
+                        label={`✅ Confirmadas (${transf.confirmadas.cantidad})`}
+                        valor={transf.confirmadas.total}
+                        color="text-primario"
+                        siempre
+                      />
+                      <FilaDesglose
+                        icon={<Hourglass size={14} />}
+                        label={`⏳ Esperando pago (${transf.esperando.cantidad})`}
+                        valor={transf.esperando.total}
+                        color="text-advertencia"
+                        siempre
+                      />
                     </>
                   )}
 
