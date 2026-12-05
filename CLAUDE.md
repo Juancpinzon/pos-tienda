@@ -155,7 +155,7 @@ pos-tienda/
 │   │   │   └── LogAnulaciones.tsx
 │   │   ├── caja/                  # Sesiones de caja
 │   │   ├── pagos/                 # Aviso de pagos (Fase 43)
-│   │   │   ├── IndicadorPagosPendientes.tsx # Píldora en el POS + panel de pendientes
+│   │   │   ├── IndicadorPagosPendientes.tsx # Botón (PC) / banda (celular) en el POS + panel de pendientes
 │   │   │   ├── ModalDesempatePago.tsx       # El encargado elige la venta cuando hay empate
 │   │   │   └── SimuladorNotificacion.tsx    # SOLO desarrollo (no entra al build)
 │   │   ├── config/                # ConfigModal + ajustes de tienda
@@ -1021,7 +1021,7 @@ Ver guía completa de publicación en `docs/fase-23-play-store.md`.
 - Códigos Plan Pro: `PROTIENDA2025`, `DOMICILIOS2025`, `UPGRADE2025`
 - DB versión 16 con migración limpia de campos nuevos en ConfigTienda (hoy la DB va en v19, ver schema)
 
-### Fase 43: Aviso de pagos por transferencia — Paso A (en construcción)
+### Fase 43: Aviso de pagos por transferencia — Paso A ✅ (pasos B y C pendientes)
 
 Diseño completo y pasos B (nativo Android) y C (Supabase) en `docs/aviso-pagos-transferencia.md`.
 Paso A = solo React + Dexie, nada nativo.
@@ -1032,7 +1032,10 @@ Paso A = solo React + Dexie, nada nativo.
 - Reutiliza `Venta.estadoPago` (Fase 38) sin valores nuevos
 - Con "Aviso de pagos" apagado (default) el flujo de transferencia queda igual que en la Fase 38
 - UI: venta "Esperando pago", indicador de pendientes, modal de desempate, cierre de caja con confirmadas/esperando/sin cruzar, sección "Aviso de pagos" en ConfigModal (solo dueño)
-- Simulador de notificación solo en desarrollo (`import.meta.env.DEV`)
+- Indicador de pendientes: botón en la fila del buscador desde `sm`; en celular es una banda propia debajo del encabezado (`variante="banda"`) para no montarse sobre "Sin registrar"
+- "Solo dueño" sin Supabase = acceso total (igual que el resto de la app offline)
+- Simulador de notificación solo en desarrollo (`import.meta.env.DEV` + `lazy()`); comprobado ausente en `dist/`
+- Pendiente para el Paso C: `sync.ts` no sube `estadoPago` ni `pagosRecibidos`
 
 # Fase 27: Módulo de Empleados y Nómina Básica
 
