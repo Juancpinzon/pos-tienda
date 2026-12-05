@@ -25,6 +25,7 @@ import type {
   CatalogoPublico,
   AuditoriaAnulacion,
   Merma,
+  PagoRecibido,
 } from './schema'
 
 // Singleton de Dexie — única instancia para toda la aplicación
@@ -63,6 +64,8 @@ class POSDatabase extends Dexie {
   auditoriaAnulaciones!: EntityTable<AuditoriaAnulacion, 'id'>
   // v11 — módulo de mermas
   mermas!: EntityTable<Merma, 'id'>
+  // v19 — aviso de pagos por transferencia
+  pagosRecibidos!: EntityTable<PagoRecibido, 'id'>
 
   constructor() {
     super('POSTienda')
@@ -237,6 +240,16 @@ class POSDatabase extends Dexie {
     this.version(18).stores({
       movimientosFiado: '++id, clienteId, ventaId, tipo, sesionCajaId, creadoEn',
     })
+
+    // Versión 19: aviso de pagos por transferencia (Fase 43)
+    // - Tabla pagosRecibidos; [estado+monto] para buscar pagos sin cruzar por monto
+    // - Índice compuesto [estadoPago+total] en ventas para el cruce pago ↔ venta
+    //   (las ventas sin estadoPago simplemente no entran en ese índice)
+    // Solo agrega índices: sin upgrade(), no toca ni pierde datos existentes.
+    this.version(19).stores({
+      ventas:         '++id, sesionCajaId, clienteId, tipoPago, estado, creadaEn, [estadoPago+total]',
+      pagosRecibidos: '++id, estado, fuente, recibidoEn, ventaId, sesionCajaId, [estado+monto]',
+    })
   }
 }
 
@@ -270,4 +283,5 @@ export type {
   CatalogoPublico,
   AuditoriaAnulacion,
   Merma,
+  PagoRecibido,
 }
