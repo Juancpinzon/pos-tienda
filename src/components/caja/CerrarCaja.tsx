@@ -1,9 +1,11 @@
 import { useState } from 'react'
-import { X, Lock, AlertTriangle, CheckCircle, Banknote, Smartphone, BookOpen, TrendingDown, ClipboardList } from 'lucide-react'
+import { X, Lock, AlertTriangle, CheckCircle, Banknote, Smartphone, BookOpen, TrendingDown, ClipboardList, Hourglass, HelpCircle } from 'lucide-react'
 import { TecladoNumerico } from '../shared/TecladoNumerico'
 import { cerrarCaja, useResumenCaja } from '../../hooks/useCaja'
 import { useCantidadCuentasAbiertas } from '../../hooks/useCuentasAbiertas'
 import { formatCOP } from '../../utils/moneda'
+import { useConfig } from '../../hooks/useConfig'
+import { useResumenTransferencias } from '../../hooks/usePagosRecibidos'
 
 interface CerrarCajaProps {
   sesionId: number
@@ -21,6 +23,10 @@ export function CerrarCaja({ sesionId, onClose }: CerrarCajaProps) {
   const diferenciaGrande = Math.abs(diferencia) > 5000
   const puedeConfirmar = efectivoContado.length > 0
   const cuentasAbiertas = useCantidadCuentasAbiertas()
+  // Aviso de pagos (Fase 43): con el aviso encendido se desglosan las transferencias
+  const config = useConfig()
+  const avisoPagos = config?.avisoPagosActivo === true
+  const transf = useResumenTransferencias(avisoPagos ? sesionId : undefined)
 
   const confirmar = async () => {
     if (!puedeConfirmar || cerrando) return
@@ -72,7 +78,7 @@ export function CerrarCaja({ sesionId, onClose }: CerrarCajaProps) {
 
           {/* Resumen del día — desglose completo antes de pedir el conteo */}
           {resumen && (
-            <div className="bg-fondo rounded-xl border border-borde overflow-hidden">
+            <div className="shrink-0 bg-fondo rounded-xl border border-borde overflow-hidden">
 
               {/* Encabezado con total */}
               <div className="flex items-center justify-between px-4 py-3 border-b border-borde/60">
@@ -95,13 +101,39 @@ export function CerrarCaja({ sesionId, onClose }: CerrarCajaProps) {
                   valor={resumen.totalEfectivo}
                   colorValor="text-exito"
                 />
-                <FilaCierre
-                  icon={<Smartphone size={13} className="text-primario" />}
-                  label="📱 Ventas por transferencia"
-                  valor={resumen.totalTransferencia}
-                  colorValor="text-primario"
-                  nota="No cuenta como efectivo en caja"
-                />
+                {avisoPagos ? (
+                  <>
+                    <FilaCierre
+                      icon={<Smartphone size={13} className="text-primario" />}
+                      label={`📱 Transferencias confirmadas (${transf.confirmadas.cantidad})`}
+                      valor={transf.confirmadas.total}
+                      colorValor="text-primario"
+                      nota="La plata llegó · no cuenta como efectivo en caja"
+                    />
+                    <FilaCierre
+                      icon={<Hourglass size={13} className="text-advertencia" />}
+                      label={`⏳ Transferencias esperando pago (${transf.esperando.cantidad})`}
+                      valor={transf.esperando.total}
+                      colorValor={transf.esperando.cantidad > 0 ? 'text-advertencia' : 'text-suave'}
+                      nota={transf.esperando.cantidad > 0 ? 'Revisa tu app antes de cerrar' : undefined}
+                    />
+                    <FilaCierre
+                      icon={<HelpCircle size={13} className="text-suave" />}
+                      label={`💸 Pagos recibidos sin cruzar (${transf.sinCruzar.cantidad})`}
+                      valor={transf.sinCruzar.total}
+                      colorValor={transf.sinCruzar.cantidad > 0 ? 'text-acento' : 'text-suave'}
+                      nota="Llegaron a la cuenta sin venta asociada"
+                    />
+                  </>
+                ) : (
+                  <FilaCierre
+                    icon={<Smartphone size={13} className="text-primario" />}
+                    label="📱 Ventas por transferencia"
+                    valor={resumen.totalTransferencia}
+                    colorValor="text-primario"
+                    nota="No cuenta como efectivo en caja"
+                  />
+                )}
                 <FilaCierre
                   icon={<BookOpen size={13} className="text-fiado" />}
                   label="📒 Ventas a fiado"

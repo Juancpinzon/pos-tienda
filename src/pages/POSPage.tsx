@@ -6,6 +6,7 @@ import { LineaVenta } from '../components/pos/LineaVenta'
 import { ResumenVenta } from '../components/pos/ResumenVenta'
 import { ModalCobro } from '../components/pos/ModalCobro'
 import { CuentasPanel } from '../components/pos/CuentasPanel'
+import { IndicadorPagosPendientes } from '../components/pagos/IndicadorPagosPendientes'
 import { useVentaStore, selectTotal, selectConteo } from '../stores/ventaStore'
 import { useCantidadCuentasAbiertas, sincronizarItemsCuenta, marcarCuentaCobrada } from '../hooks/useCuentasAbiertas'
 import { useSesionActual } from '../hooks/useCaja'
@@ -128,6 +129,9 @@ export default function POSPage() {
           <BuscadorProducto ref={buscadorRef} />
         </div>
 
+        {/* Pagos por transferencia pendientes — solo con "Aviso de pagos" encendido (desde sm) */}
+        <IndicadorPagosPendientes variante="boton" />
+
         {/* Botón cuentas abiertas — solo dueño/encargado */}
         {puedeCuentas && (
           <button
@@ -155,6 +159,9 @@ export default function POSPage() {
           </button>
         )}
       </div>
+
+      {/* Pagos pendientes en celular: banda propia debajo del encabezado */}
+      <IndicadorPagosPendientes variante="banda" />
 
       {/* Banner de cuenta activa */}
       {cuentaActiva && (

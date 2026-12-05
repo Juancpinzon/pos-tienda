@@ -270,3 +270,40 @@ export function useEstadoPagoVenta(ventaId: number | undefined): Venta['estadoPa
     undefined as Venta['estadoPago'],
   )
 }
+
+export interface PagoConCandidatas {
+  pago: PagoRecibido
+  candidatas: Venta[] // 0 = no hay venta que cuadre; 2+ = empate (elige el encargado)
+}
+
+/** Pagos sin cruzar con sus ventas candidatas actuales (indicador de pendientes). */
+export function usePagosSinCruzarConCandidatas(): PagoConCandidatas[] {
+  return useConsultaViva(
+    async () => {
+      const { ventanaMin } = await obtenerConfigAviso()
+      const pagos = await db.pagosRecibidos.where('estado').equals('sin_cruzar').toArray()
+      pagos.sort((a, b) => b.recibidoEn.getTime() - a.recibidoEn.getTime())
+      const res: PagoConCandidatas[] = []
+      for (const pago of pagos) {
+        res.push({ pago, candidatas: await buscarCandidatas(pago.monto, pago.recibidoEn, ventanaMin) })
+      }
+      return res
+    },
+    [],
+    [] as PagoConCandidatas[],
+  )
+}
+
+/** Pago + candidatas en vivo para el modal de desempate. undefined = cargando; null = el pago ya no está sin cruzar. */
+export function useDesempate(pagoId: number | undefined): PagoConCandidatas | null | undefined {
+  return useConsultaViva(
+    async () => {
+      if (!pagoId) return null
+      const pago = await db.pagosRecibidos.get(pagoId)
+      if (!pago || pago.estado !== 'sin_cruzar') return null
+      return { pago, candidatas: await obtenerCandidatasDePago(pagoId) }
+    },
+    [pagoId],
+    undefined as PagoConCandidatas | null | undefined,
+  )
+}
