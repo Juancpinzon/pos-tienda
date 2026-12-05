@@ -17,23 +17,11 @@ import { TrendingUp, Package, Wrench, CheckCircle2, AlertTriangle, ChevronRight 
 import { db } from '../../db/database'
 import { formatCOP } from '../../utils/moneda'
 import { useAuthStore } from '../../stores/authStore'
+import { calcularUtilidad, textoProductosSinCosto, type ResultadoUtilidad } from '../../utils/utilidad'
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
-export interface DatosUtilidadNeta {
-  totalVentas:       number
-  cogs:              number   // Costo de ventas calculado desde snapshots
-  utilidadBruta:     number
-  pctBruta:          number   // % sobre ventas
-  mermas:            number   // Costo total de mermas del período
-  gastos:            number
-  utilidadNeta:      number
-  pctNeta:           number   // % sobre ventas
-  // Cobertura de costo
-  itemsConCosto:     number   // Líneas de detalle con precioCompraSnapshot
-  itemsSinCosto:     number   // Sin snapshot — COGS subestimado
-  pctSinCosto:       number   // Proporción de ventas sin costo conocido
-}
+export type DatosUtilidadNeta = ResultadoUtilidad
 
 // ─── Hook que calcula utilidad neta ──────────────────────────────────────────
 
@@ -60,21 +48,6 @@ export function useDatosUtilidadNeta(inicio: Date): DatosUtilidadNeta | null | u
         .where('ventaId').anyOf(ventaIds)
         .toArray()
 
-      let cogs           = 0
-      let itemsConCosto  = 0
-      let itemsSinCosto  = 0
-      let ventasSinCosto = 0
-
-      for (const d of detalles) {
-        if (d.precioCompraSnapshot !== undefined && d.precioCompraSnapshot > 0) {
-          cogs          += d.precioCompraSnapshot * d.cantidad
-          itemsConCosto += 1
-        } else {
-          itemsSinCosto  += 1
-          ventasSinCosto += d.subtotal
-        }
-      }
-
       // Gastos operativos del período (solo de sesiones activas en el rango)
       const sesionesIds = [...new Set(ventas.map((v) => v.sesionCajaId))]
       const gastosBD = await db.gastosCaja
@@ -88,18 +61,8 @@ export function useDatosUtilidadNeta(inicio: Date): DatosUtilidadNeta | null | u
         .toArray()
       const mermas = mermasBD.reduce((s, m) => s + m.costoTotal, 0)
 
-      // Cascada
-      const utilidadBruta = totalVentas - cogs
-      const utilidadNeta  = utilidadBruta - gastos - mermas
-      const pctBruta  = totalVentas > 0 ? Math.round((utilidadBruta / totalVentas) * 100) : 0
-      const pctNeta   = totalVentas > 0 ? Math.round((utilidadNeta  / totalVentas) * 100) : 0
-      const pctSinCosto = totalVentas > 0 ? Math.round((ventasSinCosto / totalVentas) * 100) : 0
-
-      return {
-        totalVentas, cogs, utilidadBruta, pctBruta,
-        mermas, gastos, utilidadNeta, pctNeta,
-        itemsConCosto, itemsSinCosto, pctSinCosto,
-      }
+      // Cálculo puro (src/utils/utilidad.ts): solo líneas con costo registrado
+      return calcularUtilidad({ lineas: detalles, totalVentas, gastos, mermas })
     }).subscribe({
       next:  setDatos,
       error: (e) => { console.error('[DashboardUtilidadNeta]', e); setDatos(null) },
@@ -112,7 +75,8 @@ export function useDatosUtilidadNeta(inicio: Date): DatosUtilidadNeta | null | u
 
 // ─── Color según % utilidad neta ─────────────────────────────────────────────
 
-function colorUtilidadNeta(pct: number) {
+function colorUtilidadNeta(pct: number | null) {
+  if (pct === null) return { texto: 'text-suave', fondo: 'bg-fondo', borde: 'border-borde' }
   if (pct >= 20) return { texto: 'text-blue-700',   fondo: 'bg-blue-50',   borde: 'border-blue-200' }
   if (pct >= 10) return { texto: 'text-acento',     fondo: 'bg-acento/5',  borde: 'border-acento/25' }
   return              { texto: 'text-red-800',     fondo: 'bg-red-50',    borde: 'border-red-200' }
@@ -177,7 +141,7 @@ export function DashboardUtilidadNeta({ inicio, compacto = false }: DashboardUti
   if (datos === null) return null
 
   const col = colorUtilidadNeta(datos.pctNeta)
-  const advertirSinCosto = datos.pctSinCosto >= 30
+  const advertirSinCosto = datos.pctSinCosto >= 30 || datos.sinCosto
 
   // ── Vista compacta (CajaPage) ────────────────────────────────────────────
   if (compacto) {
@@ -193,10 +157,28 @@ export function DashboardUtilidadNeta({ inicio, compacto = false }: DashboardUti
       >
         <div className="flex flex-col items-start">
           <span className="text-xs text-suave font-medium">Utilidad estimada del día</span>
-          <span className={['moneda font-bold text-xl', col.texto].join(' ')}>
-            {formatCOP(datos.utilidadNeta)}
-          </span>
-          <span className="text-xs text-suave">{datos.pctNeta}% sobre ventas · toca para ver detalle</span>
+          {datos.utilidadNeta === null ? (
+            <>
+              <span className={['font-bold text-lg', col.texto].join(' ')}>Sin costo registrado</span>
+              <span className="text-xs text-suave">
+                Registra el precio de compra para ver la utilidad · toca para ver detalle
+              </span>
+            </>
+          ) : (
+            <>
+              <span className={['moneda font-bold text-xl', col.texto].join(' ')}>
+                {formatCOP(datos.utilidadNeta)}
+              </span>
+              <span className="text-xs text-suave">
+                {datos.pctNeta}% sobre ventas con costo · toca para ver detalle
+              </span>
+              {datos.productosSinCosto > 0 && (
+                <span className="text-xs text-advertencia font-medium">
+                  {textoProductosSinCosto(datos.productosSinCosto)}
+                </span>
+              )}
+            </>
+          )}
         </div>
         <ChevronRight size={18} className={col.texto} />
       </button>
@@ -217,7 +199,7 @@ export function DashboardUtilidadNeta({ inicio, compacto = false }: DashboardUti
               Para ver la utilidad real, registre el precio de compra en los productos más vendidos
             </p>
             <p className="text-xs text-suave mt-0.5">
-              {datos.pctSinCosto}% de las ventas no tienen precio de compra registrado — el margen real puede ser mayor
+              {textoProductosSinCosto(datos.productosSinCosto)} ({datos.pctSinCosto}% de las ventas) — la utilidad se calcula solo con lo que tiene costo
             </p>
           </div>
           <button
@@ -244,8 +226,20 @@ export function DashboardUtilidadNeta({ inicio, compacto = false }: DashboardUti
         <div className="px-4 py-3 flex flex-col gap-0.5">
 
           {/* Ventas */}
-          <FilaCascada icono="💰" label="Ventas" valor={datos.totalVentas} color="text-primario" />
+          <FilaCascada
+            icono="💰"
+            label={datos.itemsSinCosto > 0 && !datos.sinCosto ? 'Ventas con costo registrado' : 'Ventas'}
+            valor={datos.sinCosto ? datos.totalVentas : datos.ventasConCosto}
+            color="text-primario"
+          />
 
+          {datos.utilidadBruta === null ? (
+            <p className="text-sm text-suave text-center py-3 leading-snug">
+              Sin costo registrado — no se puede calcular la utilidad.
+              Registra el precio de compra de los productos.
+            </p>
+          ) : (
+            <>
           {/* COGS */}
           <FilaCascada
             icono="📦"
@@ -266,6 +260,9 @@ export function DashboardUtilidadNeta({ inicio, compacto = false }: DashboardUti
             separador
             grande
           />
+
+            </>
+          )}
 
           {/* Gastos */}
           {datos.gastos > 0 && (
@@ -290,6 +287,7 @@ export function DashboardUtilidadNeta({ inicio, compacto = false }: DashboardUti
           )}
 
           {/* Utilidad neta */}
+          {datos.utilidadNeta !== null && (
           <div className={[
             'flex items-center justify-between gap-2 mt-2 rounded-xl px-3 py-3',
             col.fondo, col.borde, 'border',
@@ -304,11 +302,12 @@ export function DashboardUtilidadNeta({ inicio, compacto = false }: DashboardUti
               {formatCOP(datos.utilidadNeta)}
             </span>
           </div>
+          )}
 
           {/* Nota de cobertura */}
           {datos.itemsSinCosto > 0 && (
             <p className="text-[11px] text-suave/70 mt-2 text-center leading-snug">
-              {datos.itemsSinCosto} línea{datos.itemsSinCosto > 1 ? 's' : ''} vendida{datos.itemsSinCosto > 1 ? 's' : ''} sin precio de compra registrado — el margen real puede ser mayor
+              {textoProductosSinCosto(datos.productosSinCosto)} — no entran en el cálculo de utilidad
             </p>
           )}
         </div>
