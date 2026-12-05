@@ -341,6 +341,8 @@ function PantallaExito({
     setConfirmandoManual(true)
     try {
       await marcarTransferenciaVerificada(venta.id)
+    } catch {
+      toast.error('No se pudo confirmar el pago')
     } finally {
       setConfirmandoManual(false)
     }

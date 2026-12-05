@@ -102,14 +102,14 @@ export function SeccionAvisoPagos() {
                   onChange={(e) => setVentana(e.target.value)}
                   // Enter no debe enviar el formulario de ConfigModal (que se cierra al guardar)
                   onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }}
-                  className={`w-24 h-12 px-3 border rounded-xl text-base text-texto moneda focus:outline-none focus:ring-2 focus:ring-primario/40 ${ventanaOk ? 'border-borde' : 'border-peligro'}`}
+                  className={`w-24 h-14 px-3 border rounded-xl text-base text-texto moneda focus:outline-none focus:ring-2 focus:ring-primario/40 ${ventanaOk ? 'border-borde' : 'border-peligro'}`}
                 />
                 <span className="text-sm text-suave">minutos</span>
                 <button
                   type="button"
                   disabled={!ventanaOk || ventanaNum === ventanaGuardada}
                   onClick={() => guardar({ ventanaCruceMin: ventanaNum }, `Ventana de ${ventanaNum} minutos guardada`)}
-                  className="ml-auto h-12 px-4 bg-primario text-white rounded-xl text-sm font-semibold hover:bg-primario-hover active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="ml-auto h-14 px-4 bg-primario text-white rounded-xl text-sm font-semibold hover:bg-primario-hover active:scale-95 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Guardar
                 </button>
@@ -134,7 +134,7 @@ export function SeccionAvisoPagos() {
                   <button
                     type="button"
                     onClick={() => hablar(fraseAviso('cruzado', 10000).habla)}
-                    className="h-10 px-3 border border-borde rounded-lg text-xs font-semibold text-texto hover:bg-white active:scale-95"
+                    className="h-12 px-3 border border-borde rounded-lg text-xs font-semibold text-texto hover:bg-white active:scale-95"
                   >
                     Probar
                   </button>

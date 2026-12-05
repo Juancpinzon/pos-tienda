@@ -113,7 +113,7 @@ export function ModalDesempatePago({ pagoId, voz, onClose }: Props) {
 
             <div className="p-4 border-t border-borde shrink-0">
               <button type="button" onClick={onClose}
-                className="w-full h-12 border border-borde text-texto rounded-xl font-semibold hover:bg-fondo active:scale-95 transition-all">
+                className="w-full h-14 border border-borde text-texto rounded-xl font-semibold hover:bg-fondo active:scale-95 transition-all">
                 Decidir después (queda sin cruzar)
               </button>
             </div>

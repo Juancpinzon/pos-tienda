@@ -91,6 +91,8 @@ export function useVentasPeriodo(inicio: Date, fin: Date) {
  * - Si era fiado: crea un MovimientoFiado de tipo 'pago' para revertir el cargo
  *   y reduce la totalDeuda del cliente
  * - Restaura stock para productos con control activo
+ * - Aviso de pagos (Fase 43): si un pago recibido estaba cruzado con esta venta, vuelve a
+ *   "sin_cruzar" para que la plata siga a la vista (pendientes y cierre de caja)
  * Las ventas anuladas nunca se borran — quedan visibles en el historial.
  */
 export async function anularVenta(
@@ -105,9 +107,17 @@ export async function anularVenta(
 
   const ahora = new Date()
 
-  // Transacción atómica: anular venta + revertir fiado si aplica
-  await db.transaction('rw', [db.ventas, db.movimientosFiado, db.clientes], async () => {
+  // Transacción atómica: anular venta + revertir fiado si aplica + liberar el pago cruzado
+  await db.transaction('rw', [db.ventas, db.movimientosFiado, db.clientes, db.pagosRecibidos], async () => {
     await db.ventas.update(ventaId, { estado: 'anulada' })
+
+    await db.pagosRecibidos
+      .where('ventaId').equals(ventaId)
+      .modify((p) => {
+        if (p.estado !== 'cruzado') return
+        p.estado = 'sin_cruzar'
+        delete p.ventaId
+      })
 
     if (venta.tipoPago === 'fiado' && venta.clienteId !== undefined) {
       await db.movimientosFiado.add({

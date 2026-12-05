@@ -16,6 +16,8 @@ import {
 } from '../../hooks/usePagosRecibidos'
 import { marcarTransferenciaVerificada } from '../../hooks/useVentas'
 import { useConfig } from '../../hooks/useConfig'
+import { useAuthStore } from '../../stores/authStore'
+import { supabaseConfigurado } from '../../lib/supabase'
 import { formatCOP } from '../../utils/moneda'
 import { ConfirmDialog } from '../shared/ConfirmDialog'
 import { ModalDesempatePago } from './ModalDesempatePago'
@@ -103,6 +105,10 @@ export function IndicadorPagosPendientes({ variante = 'boton' }: { variante?: 'b
 // ─── Panel ────────────────────────────────────────────────────────────────────
 
 function PanelPendientes({ voz, onClose }: { voz: boolean; onClose: () => void }) {
+  const usuario = useAuthStore((s) => s.usuario)
+  // Elegir la venta de un pago o descartarlo: dueño o encargado (Flujo 7). Sin Supabase: acceso total.
+  // "Ya llegó" (confirmar a mano) sigue para todos, como en la Fase 38.
+  const puedeResolver = !supabaseConfigurado || usuario?.rol === 'dueno' || usuario?.rol === 'encargado'
   const ventas = useVentasEsperando()
   const pagos = usePagosSinCruzarConCandidatas()
   const [desempate, setDesempate] = useState<number | null>(null)
@@ -114,6 +120,8 @@ function PanelPendientes({ voz, onClose }: { voz: boolean; onClose: () => void }
     try {
       await marcarTransferenciaVerificada(ventaId)
       toast.success('Pago confirmado a mano')
+    } catch {
+      toast.error('No se pudo confirmar el pago')
     } finally {
       setConfirmando(null)
     }
@@ -181,18 +189,21 @@ function PanelPendientes({ voz, onClose }: { voz: boolean; onClose: () => void }
                             : 'Sin venta que cuadre'}
                         </span>
                       </div>
-                      <div className="flex gap-2">
+                      {!puedeResolver && (
+                        <p className="text-xs text-suave">El dueño o el encargado elige la venta o descarta este pago.</p>
+                      )}
+                      {puedeResolver && <div className="flex gap-2">
                         {candidatas.length > 0 && (
                           <button type="button" onClick={() => setDesempate(pago.id!)}
-                            className="flex-1 h-12 bg-acento text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 active:scale-95 transition-all">
+                            className="flex-1 h-14 bg-acento text-white rounded-xl font-semibold text-sm flex items-center justify-center gap-2 active:scale-95 transition-all">
                             <Scale size={16} /> Elegir venta
                           </button>
                         )}
                         <button type="button" onClick={() => setADescartar(pago)}
-                          className="flex-1 h-12 border border-borde text-suave rounded-xl font-semibold text-sm flex items-center justify-center gap-2 hover:text-peligro active:scale-95 transition-all">
+                          className="flex-1 h-14 border border-borde text-suave rounded-xl font-semibold text-sm flex items-center justify-center gap-2 hover:text-peligro active:scale-95 transition-all">
                           <Trash2 size={16} /> Descartar
                         </button>
-                      </div>
+                      </div>}
                     </div>
                   ))}
                 </div>
@@ -213,7 +224,7 @@ function PanelPendientes({ voz, onClose }: { voz: boolean; onClose: () => void }
                         <p className="text-xs text-suave">Venta #{v.id} · {hora(v.creadaEn)}{v.notas ? ` · ${v.notas}` : ''}</p>
                       </div>
                       <button type="button" onClick={() => confirmarManual(v.id!)} disabled={confirmando === v.id}
-                        className="h-12 px-3 border border-exito/40 text-exito rounded-xl font-semibold text-sm flex items-center gap-1.5 hover:bg-exito/5 active:scale-95 transition-all disabled:opacity-50 shrink-0">
+                        className="h-14 px-3 border border-exito/40 text-exito rounded-xl font-semibold text-sm flex items-center gap-1.5 hover:bg-exito/5 active:scale-95 transition-all disabled:opacity-50 shrink-0">
                         <CheckCircle2 size={16} /> Ya llegó
                       </button>
                     </div>
