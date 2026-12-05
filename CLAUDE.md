@@ -126,11 +126,17 @@ pos-tienda/
 │   │   ├── useCapacitor.ts        # Detección nativo vs. web (Fase 23)
 │   │   ├── usePushNotifications.ts # Push dual: nativo + web (Fase 22-23)
 │   │   ├── useBluetooth.ts        # BLE dual: nativo + web (Fase 23)
-│   │   └── useDomicilios.ts       # CRUD pedidos domicilio + catálogo público
+│   │   ├── useDomicilios.ts       # CRUD pedidos domicilio + catálogo público
+│   │   └── usePagosRecibidos.ts   # Aviso de pagos: ingreso, cruce, desempate (Fase 43)
 │   ├── lib/
 │   │   ├── supabase.ts            # Cliente Supabase + flag supabaseConfigurado
 │   │   ├── sync.ts                # Auto-sync bidireccional con Supabase
-│   │   └── notificaciones.ts      # Lógica de notificaciones
+│   │   ├── notificaciones.ts      # Lógica de notificaciones
+│   │   └── pagos/                 # Aviso de pagos por transferencia (Fase 43, lógica pura)
+│   │       ├── parser.ts          # (paquete, título, texto) → { fuente, monto } — regla Nequi
+│   │       ├── cruce.ts           # Pago ↔ venta por monto exacto + ventana de tiempo
+│   │       ├── anuncio.ts         # Frase propia "Venta pagada, X pesos" + voz del navegador
+│   │       └── flujo.ts           # Qué pantalla sigue a una venta por transferencia
 │   ├── components/
 │   │   ├── pos/                   # Pantalla principal de venta
 │   │   │   └── ModalNotaVenta.tsx # Preview nota de venta (Fase 24)
@@ -148,9 +154,14 @@ pos-tienda/
 │   │   │   ├── AsistenteIA.tsx
 │   │   │   └── LogAnulaciones.tsx
 │   │   ├── caja/                  # Sesiones de caja
+│   │   ├── pagos/                 # Aviso de pagos (Fase 43)
+│   │   │   ├── IndicadorPagosPendientes.tsx # Píldora en el POS + panel de pendientes
+│   │   │   ├── ModalDesempatePago.tsx       # El encargado elige la venta cuando hay empate
+│   │   │   └── SimuladorNotificacion.tsx    # SOLO desarrollo (no entra al build)
 │   │   ├── config/                # ConfigModal + ajustes de tienda
 │   │   │   ├── ModalActivarPro.tsx
-│   │   │   └── ModalActivarBasico.tsx # Ingreso código + botón WhatsApp soporte
+│   │   │   ├── ModalActivarBasico.tsx # Ingreso código + botón WhatsApp soporte
+│   │   │   └── SeccionAvisoPagos.tsx  # Sección "Aviso de pagos" (bajo Notificaciones)
 │   │   ├── onboarding/            # TourOverlay para nuevos usuarios
 │   │   └── shared/                # Componentes reutilizables
 │   │       ├── ProGuard.tsx       # Wrapper que oculta contenido Pro
@@ -258,13 +269,21 @@ export interface Venta {
   subtotal: number;
   descuento: number;
   total: number;
-  tipoPago: "efectivo" | "fiado" | "transferencia" | "mixto";
-  canal: "mostrador" | "domicilio"; // default "mostrador"
+  tipoPago: "efectivo" | "fiado" | "transferencia" | "tarjeta" | "mixto";
+  subtipoTarjeta?: "debito" | "credito"; // Solo cuando tipoPago === "tarjeta" (requiere tieneDatafono)
+  canal?: "mostrador" | "domicilio"; // default "mostrador"
   efectivoRecibido?: number;
   cambio?: number;
   estado: "completada" | "anulada";
-  estadoPago?: "verificado" | "pendiente_verificacion"; // Solo aplica cuando tipoPago === "transferencia"
-  notas?: string;
+  // Estado del pago de una transferencia (Fase 38, reutilizado por el Aviso de pagos — Fase 43).
+  // Solo aplica cuando tipoPago === "transferencia"; en otros métodos queda undefined.
+  //   "pendiente_verificacion" = ESPERANDO el pago (toda transferencia nace así)
+  //   "verificado"             = CONFIRMADO (a mano con "Sí, llegó"/"Ya llegó", o por el cruce automático)
+  // Quién confirmó se sabe por pagosRecibidos: si hay un PagoRecibido con ventaId = esta venta,
+  // fue el cruce automático; si no, fue manual. No hay valores nuevos ni migración de datos.
+  estadoPago?: "verificado" | "pendiente_verificacion";
+  deviceId?: string; // UUID del dispositivo que creó la venta — deduplicación en sync
+  notas?: string; // En transferencias guarda la plataforma: "Nequi" | "Daviplata" | "Dale"
   creadaEn: Date;
 }
 
@@ -321,6 +340,19 @@ export interface ConfigTienda {
   limiteVentasDemo: number; // Default: 50
   codigoBasico?: string; // Código de activación Plan Básico
   planBasicoActivadoEn?: Date; // Cuándo se activó el Plan Básico
+  tieneDatafono?: boolean; // true = muestra el método "Tarjeta" en el cobro
+  // Notificaciones del navegador (Fase 22) — sección "Notificaciones" de ConfigModal, solo dueño
+  notificacionesActivas?: boolean; // Interruptor maestro (pide permiso al navegador)
+  notifFiado?: boolean; // Recordatorios de mora de fiado
+  notifStock?: boolean; // Alertas de productos agotados
+  notifCaja?: boolean; // Recordatorio de apertura de caja
+  horaCaja?: string; // "07:00"
+  // Aviso de pagos por transferencia (Fase 43) — sección "Aviso de pagos", solo dueño
+  avisoPagosActivo?: boolean; // Default false/ausente = flujo de transferencia como en Fase 38
+  ventanaCruceMin?: number; // Minutos hacia atrás para cruzar un pago con una venta. Default 10, rango 5–60
+  avisoPagosVoz?: boolean; // Anunciar en voz alta con la voz del navegador (solo con el POS abierto)
+  nombreResponsable?: string; // Responsable del tratamiento de datos (Ley 1581/2012)
+  emailResponsable?: string;
 }
 
 // ─── Módulo de Domicilios ─────────────────────────────────────────────────────
@@ -455,7 +487,23 @@ export interface ProductoPorVencer {
   costoTotal: number;
   estado: "vencido" | "critico" | "proximo";
 }
+
+// ─── Aviso de pagos por transferencia (Fase 43, Dexie v19) ────────────────────
+
+export interface PagoRecibido {
+  id?: number;
+  fuente: "nequi" | "daviplata" | "bancolombia" | "banco_bogota" | "otro";
+  monto: number; // Entero COP. "$10.000" de Nequi = 10000 (punto de miles, nunca decimal)
+  pagador?: string; // Nequi NO lo envía; por eso el cruce es por monto + hora
+  textoOriginal: string; // Texto crudo de la notificación (solo auditoría; NUNCA se lee en voz alta)
+  recibidoEn: Date;
+  ventaId?: number; // Venta con la que se cruzó
+  estado: "sin_cruzar" | "cruzado" | "descartado";
+  sesionCajaId?: number; // Sesión abierta al llegar el pago (si había)
+}
 ```
+
+**Versión actual de la DB: 19.** v16 modo demo · v17 corrección de categorías · v18 índice `sesionCajaId` en `movimientosFiado` · v19 tabla `pagosRecibidos` (`++id, estado, fuente, recibidoEn, ventaId, sesionCajaId, [estado+monto]`) e índice `[estadoPago+total]` en `ventas`. La v19 solo agrega índices: no tiene `upgrade()` y no toca datos.
 
 ---
 
@@ -536,6 +584,36 @@ CIERRE:
 4. Cada tienda tiene su propia DB local en Dexie
 5. Dashboard multi-tienda muestra resumen consolidado
 ```
+
+### Flujo 7: Venta por transferencia con aviso de pago
+
+Solo cuando "Aviso de pagos" está ENCENDIDO en ConfigModal (`avisoPagosActivo`).
+Con el aviso APAGADO (valor por defecto) la transferencia funciona exactamente como en la Fase 38:
+después de cobrar sale `PantallaVerificacion` con "Sí, llegó" / "Verificar después".
+
+```
+1. Cobrar → Transferencia → plataforma → Confirmar cobro
+   → La venta se guarda de inmediato con estadoPago='pendiente_verificacion' (ESPERANDO). Nunca bloquea.
+   → Pantalla de éxito con "⏳ Esperando pago" y botón secundario "Ya llegó (confirmar a mano)".
+2. Llega la notificación del banco (Paso A: simulador de desarrollo; Paso B: lector nativo Android)
+   → parser.ts extrae { fuente, monto } (monto entero COP). Si no reconoce el texto, se ignora.
+   → Se guarda un PagoRecibido(estado='sin_cruzar').
+3. cruce.ts busca ventas candidatas:
+   tipoPago='transferencia', estado='completada', estadoPago='pendiente_verificacion',
+   sin PagoRecibido asignado, total === monto (exacto), y
+   recibidoEn − ventanaCruceMin ≤ creadaEn ≤ recibidoEn  (ventana default 10 min, rango 5–60)
+   → Una candidata: se cruza (PagoRecibido.estado='cruzado', ventaId) y la venta pasa a 'verificado'.
+     Se anuncia: "Venta pagada, 85000 pesos".
+   → Varias (empate): el pago queda 'sin_cruzar' y el encargado ELIGE la venta en el modal de desempate
+     (Nequi no envía el nombre del pagador: no hay otra forma de desempatar).
+   → Ninguna: el pago queda 'sin_cruzar'. Se anuncia "Recibiste 85000 pesos".
+4. El indicador de pendientes del POS muestra ventas esperando, pagos sin cruzar y empates.
+   Desde ahí: confirmar a mano, elegir venta o descartar un pago.
+5. Cierre de caja (con el aviso encendido): transferencias confirmadas, esperando y pagos sin cruzar.
+```
+
+La frase hablada la arma la app con el número; nunca se lee el texto crudo de la notificación
+(el motor de voz lee "$" como "dólares").
 
 ---
 
@@ -941,7 +1019,20 @@ Ver guía completa de publicación en `docs/fase-23-play-store.md`.
 - Venta en progreso: NUNCA se bloquea (principio irrompible)
 - Códigos Plan Básico: `TIENDA2025`, `BARRIO2025`, `POSBASICO2025`, `TENDERO2025`, `TIENDA2026`
 - Códigos Plan Pro: `PROTIENDA2025`, `DOMICILIOS2025`, `UPGRADE2025`
-- DB versión 16 con migración limpia de campos nuevos en ConfigTienda
+- DB versión 16 con migración limpia de campos nuevos en ConfigTienda (hoy la DB va en v19, ver schema)
+
+### Fase 43: Aviso de pagos por transferencia — Paso A (en construcción)
+
+Diseño completo y pasos B (nativo Android) y C (Supabase) en `docs/aviso-pagos-transferencia.md`.
+Paso A = solo React + Dexie, nada nativo.
+
+- Dexie v19: tabla `pagosRecibidos` + índice `[estadoPago+total]` en `ventas`
+- `usePagosRecibidos.ts`: ingresar notificación, cruzar, resolver empate, descartar, resúmenes
+- `src/lib/pagos/`: `parser.ts` (regla Nequi Bre-B), `cruce.ts`, `anuncio.ts`, `flujo.ts` — con pruebas (`npm test`, vitest + fake-indexeddb)
+- Reutiliza `Venta.estadoPago` (Fase 38) sin valores nuevos
+- Con "Aviso de pagos" apagado (default) el flujo de transferencia queda igual que en la Fase 38
+- UI: venta "Esperando pago", indicador de pendientes, modal de desempate, cierre de caja con confirmadas/esperando/sin cruzar, sección "Aviso de pagos" en ConfigModal (solo dueño)
+- Simulador de notificación solo en desarrollo (`import.meta.env.DEV`)
 
 # Fase 27: Módulo de Empleados y Nómina Básica
 
