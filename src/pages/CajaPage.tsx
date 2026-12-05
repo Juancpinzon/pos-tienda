@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { liveQuery } from 'dexie'
 import {
   Plus, Wallet, ShoppingBag, TrendingDown,
-  Smartphone, Banknote, BookOpen, Lock, ChevronDown, Truck, CreditCard, Ban,
+  Smartphone, Banknote, BookOpen, Lock, ChevronDown, Truck, CreditCard, Ban, Hourglass,
 } from 'lucide-react'
 import { TecladoNumerico } from '../components/shared/TecladoNumerico'
 import { CerrarCaja } from '../components/caja/CerrarCaja'
@@ -15,6 +15,8 @@ import {
   obtenerUltimaCajaCerrada,
 } from '../hooks/useCaja'
 import { usePagosProveedoresSesion } from '../hooks/useProveedores'
+import { useConfig } from '../hooks/useConfig'
+import { useResumenTransferencias } from '../hooks/usePagosRecibidos'
 import { DashboardUtilidadNeta } from '../components/reportes/DashboardUtilidadNeta'
 import { formatCOP } from '../utils/moneda'
 import { db } from '../db/database'
@@ -36,6 +38,11 @@ export default function CajaPage() {
   const resumen = useResumenCaja(sesion?.id)
   const pagosProveedores = usePagosProveedoresSesion(sesion?.id)
   const desglosePlatformas = useDesglosePlatformasSesion(sesion?.id)
+  // Mismo criterio y misma fuente que CerrarCaja: con el aviso de pagos encendido las
+  // transferencias se separan en confirmadas y esperando pago (resumirTransferencias).
+  const config = useConfig()
+  const avisoPagos = config?.avisoPagosActivo === true
+  const transf = useResumenTransferencias(avisoPagos ? sesion?.id : undefined)
 
   // Inicio del día actual para el dashboard de utilidad
   const inicioHoy = useMemo(() => {
@@ -261,13 +268,32 @@ export default function CajaPage() {
                   )}
 
                   {/* ── Transferencias ventas ── */}
-                  <FilaDesglose
-                    icon={<Smartphone size={14} />}
-                    label="📱 Transferencias ventas"
-                    valor={resumen.totalTransferencia}
-                    color="text-primario"
-                    siempre
-                  />
+                  {avisoPagos ? (
+                    <>
+                      <FilaDesglose
+                        icon={<Smartphone size={14} />}
+                        label={`📱 Transferencias confirmadas (${transf.confirmadas.cantidad})`}
+                        valor={transf.confirmadas.total}
+                        color="text-primario"
+                        siempre
+                      />
+                      <FilaDesglose
+                        icon={<Hourglass size={14} />}
+                        label={`⏳ Transferencias esperando pago (${transf.esperando.cantidad})`}
+                        valor={transf.esperando.total}
+                        color="text-advertencia"
+                        siempre
+                      />
+                    </>
+                  ) : (
+                    <FilaDesglose
+                      icon={<Smartphone size={14} />}
+                      label="📱 Transferencias ventas"
+                      valor={resumen.totalTransferencia}
+                      color="text-primario"
+                      siempre
+                    />
+                  )}
                   {/* Sub-filas por plataforma */}
                   {desglosePlatformas && resumen.totalTransferencia > 0 && (
                     <>
