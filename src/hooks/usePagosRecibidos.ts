@@ -8,6 +8,8 @@ import { useEffect, useState } from 'react'
 import { liveQuery } from 'dexie'
 import { db } from '../db/database'
 import type { PagoRecibido, Venta } from '../db/schema'
+import { parsearNotificacion, type NotificacionEntrante } from '../lib/pagos/parser'
+import { candidatasParaPago, decidirCruce, normalizarVentanaMin } from '../lib/pagos/cruce'
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
@@ -112,6 +114,82 @@ export async function descartarPago(pagoId: number): Promise<void> {
     if (pago.estado !== 'sin_cruzar') throw new ErrorCrucePago('Solo se descartan pagos sin cruzar')
     await db.pagosRecibidos.update(pagoId, { estado: 'descartado' })
   })
+}
+
+// ─── Entrada de notificaciones + cruce automático ─────────────────────────────
+
+export type ResultadoNotificacion =
+  | { tipo: 'aviso_apagado' }                                  // "Aviso de pagos" apagado: no se guarda nada
+  | { tipo: 'ignorada' }                                       // No es un pago reconocido
+  | { tipo: 'cruzado'; pagoId: number; ventaId: number; monto: number }
+  | { tipo: 'empate'; pagoId: number; ventaIds: number[]; monto: number }
+  | { tipo: 'sin_cruzar'; pagoId: number; monto: number }
+
+/** Configuración del aviso leída de ConfigTienda (con defaults). */
+export async function obtenerConfigAviso(): Promise<{ activo: boolean; ventanaMin: number; voz: boolean }> {
+  const cfg = await db.configTienda.get(1)
+  return {
+    activo: cfg?.avisoPagosActivo === true,
+    ventanaMin: normalizarVentanaMin(cfg?.ventanaCruceMin),
+    voz: cfg?.avisoPagosVoz === true,
+  }
+}
+
+/** Ids de ventas (de la lista dada) que ya tienen un pago cruzado. */
+async function ventasConPagoAsignado(ventaIds: number[]): Promise<Set<number>> {
+  if (ventaIds.length === 0) return new Set()
+  const pagos = await db.pagosRecibidos.where('ventaId').anyOf(ventaIds).filter((p) => p.estado === 'cruzado').toArray()
+  return new Set(pagos.map((p) => p.ventaId as number))
+}
+
+/** Ventas candidatas para un pago (monto exacto + ventana). Usa el índice [estadoPago+total]. */
+async function buscarCandidatas(monto: number, recibidoEn: Date, ventanaMin: number): Promise<Venta[]> {
+  const esperando = await db.ventas.where('[estadoPago+total]').equals(['pendiente_verificacion', monto]).toArray()
+  const conPago = await ventasConPagoAsignado(esperando.map((v) => v.id as number))
+  return candidatasParaPago({ monto, recibidoEn }, esperando, ventanaMin, conPago)
+}
+
+/**
+ * Punto de entrada de una notificación de pago (Paso A: simulador; Paso B: lector nativo).
+ * Con el aviso apagado no hace nada. Si el texto es un pago reconocido, lo guarda y lo cruza
+ * en una sola transacción (dos notificaciones simultáneas no cruzan la misma venta).
+ */
+export async function ingresarNotificacion(
+  notificacion: NotificacionEntrante,
+  recibidoEn: Date = new Date(),
+): Promise<ResultadoNotificacion> {
+  const config = await obtenerConfigAviso()
+  if (!config.activo) return { tipo: 'aviso_apagado' }
+
+  const detectado = parsearNotificacion(notificacion)
+  if (!detectado) return { tipo: 'ignorada' }
+
+  return db.transaction('rw', [db.pagosRecibidos, db.ventas, db.sesionCaja], async () => {
+    const pagoId = await registrarPagoRecibido({
+      fuente: detectado.fuente,
+      monto: detectado.monto,
+      textoOriginal: [notificacion.titulo, notificacion.texto].filter(Boolean).join(' — '),
+      recibidoEn,
+      sesionCajaId: await obtenerSesionAbiertaId(),
+    })
+    const decision = decidirCruce(await buscarCandidatas(detectado.monto, recibidoEn, config.ventanaMin))
+    if (decision.tipo === 'unica') {
+      await asignarPagoAVenta(pagoId, decision.ventaId)
+      return { tipo: 'cruzado' as const, pagoId, ventaId: decision.ventaId, monto: detectado.monto }
+    }
+    if (decision.tipo === 'empate') {
+      return { tipo: 'empate' as const, pagoId, ventaIds: decision.ventaIds, monto: detectado.monto }
+    }
+    return { tipo: 'sin_cruzar' as const, pagoId, monto: detectado.monto }
+  })
+}
+
+/** Candidatas actuales para un pago sin cruzar (para el modal de desempate). */
+export async function obtenerCandidatasDePago(pagoId: number): Promise<Venta[]> {
+  const pago = await db.pagosRecibidos.get(pagoId)
+  if (!pago || pago.estado !== 'sin_cruzar') return []
+  const { ventanaMin } = await obtenerConfigAviso()
+  return buscarCandidatas(pago.monto, pago.recibidoEn, ventanaMin)
 }
 
 // ─── Lectura no reactiva ──────────────────────────────────────────────────────
