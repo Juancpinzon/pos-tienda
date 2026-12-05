@@ -1065,6 +1065,8 @@ Paso A = solo React + Dexie, nada nativo.
 - Simulador de notificación solo en desarrollo (`import.meta.env.DEV` + `lazy()`); comprobado ausente en `dist/`
 - Pago antes de la venta (segunda decisión de Juan, 2026-12-05): el cruce corre al llegar el pago Y al guardar la venta (`cruzarVentaNueva`); ver Flujo 7, paso 3
 - Pendiente para el Paso C: `sync.ts` no sube `estadoPago` ni `pagosRecibidos`
+- Nota para el Paso B (Juan, 2026-12-05; no cambia el flujo actual): con el aviso ENCENDIDO, «¿Por cuál plataforma llegó?» debería volverse opcional, porque la notificación ya dice de qué app viene (el filtro por paquete da `PagoRecibido.fuente`). Hoy sigue obligatoria y se guarda en `Venta.notas`; al hacer el Paso B, decidir cómo se llena `notas` sin esa respuesta. Detalle en `docs/aviso-pagos-transferencia.md`, Paso B.
+- En ConfigModal, «Aviso de pagos» va justo después de «Notificaciones», y así sale en pantalla para el dueño. Sin Supabase (sin usuario dueño), «Notificaciones», «Mi Plan», «Impresora» y «Domicilios» no se muestran porque exigen `rol === 'dueno'`, y «Aviso de pagos» queda justo debajo de «Información de la tienda»
 
 # Fase 27: Módulo de Empleados y Nómina Básica
 

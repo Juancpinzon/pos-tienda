@@ -93,6 +93,8 @@ Sincroniza `pagosRecibidos` para que el dueño vea desde cualquier lado lo que e
 ### Paso B — complemento nativo Android (Capacitor)
 `NotificationListenerService` propio en `android/`: filtro por paquete, voz nativa, cola nativa que se vacía a Dexie al abrir el POS. Solo en el APK; oculto en la PWA (usar `useCapacitor()`).
 
+**Nota para el Paso B (Juan, 5 dic 2026; NO cambia el Paso A):** con el aviso ENCENDIDO, la pregunta «¿Por cuál plataforma llegó la transferencia?» del cobro debería volverse **opcional**. La notificación ya dice de qué app viene, porque el filtro por paquete identifica la plataforma (`PagoRecibido.fuente`). Hoy el cobro por transferencia exige elegir plataforma (`ModalCobro`: `puedeConfirmar` pide `plataforma !== null`) y la guarda en `Venta.notas`. Esa regla no se toca en el Paso A. Al hacer el Paso B, decidir cómo se llena `Venta.notas` cuando el tendero no elige plataforma (por ejemplo, con la `fuente` del pago al cruzar). Con el aviso APAGADO la pregunta sigue obligatoria, como en la Fase 38.
+
 ### Paso C — Supabase
 Tabla `pagos_recibidos` + sincronización, después de la Fase 2 (RLS).
 
