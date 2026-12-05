@@ -1,6 +1,6 @@
 # Aviso de pagos por transferencia — diseño
 
-Fecha: 3 de diciembre de 2026 (actualizado 5 dic 2026). Estado: diseño aprobado en conversación, **sin construir**. Prueba con MacroDroid **funcionando** desde el 4 dic 2026.
+Fecha: 3 de diciembre de 2026 (actualizado 5 dic 2026). Estado: **Paso A en producción desde el 5 dic 2026 (commit `05ac8e11`), con el aviso APAGADO por defecto.** Siguiente: **Paso B (complemento nativo Android)** cuando termine la prueba con MacroDroid, que sigue **funcionando** desde el 4 dic 2026.
 
 ## Nota para la obrera (5 dic 2026) — leer primero
 
