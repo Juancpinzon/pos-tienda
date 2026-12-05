@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { X, Lock, AlertTriangle, CheckCircle, Banknote, Smartphone, BookOpen, TrendingDown, ClipboardList } from 'lucide-react'
+import { CreditCard } from 'lucide-react'
 import { TecladoNumerico } from '../shared/TecladoNumerico'
 import { cerrarCaja, useResumenCaja } from '../../hooks/useCaja'
 import { useCantidadCuentasAbiertas } from '../../hooks/useCuentasAbiertas'
@@ -109,6 +110,16 @@ export function CerrarCaja({ sesionId, onClose }: CerrarCajaProps) {
                   colorValor="text-fiado"
                   nota="No es efectivo, es deuda"
                 />
+                {/* Tarjeta: solo si hubo ventas con tarjeta (igual que CajaPage) */}
+                {resumen.totalTarjeta > 0 && (
+                  <FilaCierre
+                    icon={<CreditCard size={13} className="text-texto" />}
+                    label="💳 Ventas con tarjeta"
+                    valor={resumen.totalTarjeta}
+                    colorValor="text-texto"
+                    nota="No cuenta como efectivo en caja"
+                  />
+                )}
                 {resumen.totalGastos > 0 && (
                   <FilaCierre
                     icon={<TrendingDown size={13} className="text-peligro" />}
