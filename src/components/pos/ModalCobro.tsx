@@ -20,6 +20,8 @@ import type { Venta, DetalleVenta } from '../../db/schema'
 import { ModalNotaVenta } from './ModalNotaVenta'
 import { siguienteConsecutivo } from '../../lib/notaVenta'
 import { ModalPedidoDomicilio } from '../domicilios/ModalPedidoDomicilio'
+import { ModalActivarBasico } from '../config/ModalActivarBasico'
+import toast from 'react-hot-toast'
 
 type MetodoPago = 'efectivo' | 'fiado' | 'transferencia' | 'tarjeta'
 type CanalVenta = 'mostrador' | 'domicilio'
