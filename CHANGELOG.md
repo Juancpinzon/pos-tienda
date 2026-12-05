@@ -1,6 +1,7 @@
 # CHANGELOG
 
 ## 2026-12-05
+- Configuración, sección «Impresora Bluetooth»: ahora también se ve sin Supabase (modo offline puro), con la misma condición que «Notificaciones» y «Aviso de pagos» (`!supabaseConfigurado || rol === 'dueno'`). La impresora es Bluetooth local y no lee nada de Supabase ni de la sesión. Con Supabase configurado no cambia: la ve el dueño y no los demás. Equipo, Mis tiendas y Mi Plan siguen ocultos sin Supabase (decisión de Juan).
 - Arreglo en `ModalCobro`: faltaban los imports de `toast` (react-hot-toast) y `ModalActivarBasico`. Con el modo demo agotado, el cobro abría un componente que no existía y la pantalla se caía. Commit independiente para poder subirlo solo.
 - CLAUDE.md al día con el código (DB v18→v19, `Venta` con `tarjeta`/`subtipoTarjeta`/`deviceId`, campos de notificaciones en `ConfigTienda`) y con el diseño aprobado del Aviso de pagos — Paso A: tabla `pagosRecibidos`, significado de `Venta.estadoPago` (se reutiliza: `pendiente_verificacion` = esperando, `verificado` = confirmado) y Flujo 7. Se agrega `docs/aviso-pagos-transferencia.md` (diseño de Juan).
 - Aviso de pagos, base de datos: Dexie v19 con la tabla `pagosRecibidos` y el índice `[estadoPago+total]` en `ventas` (solo índices, sin tocar datos), hook `usePagosRecibidos` (registrar, cruzar con validación atómica, descartar, resúmenes) y primer runner de pruebas del repo: `vitest` + `fake-indexeddb` (`npm test`), con prueba de la migración v18→v19 usando ventas existentes.

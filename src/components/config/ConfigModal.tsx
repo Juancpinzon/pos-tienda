@@ -1755,7 +1755,7 @@ export function ConfigModal({ onClose, onReiniciarTour }: ConfigModalProps) {
             {/* Mis tiendas (solo dueño + Supabase configurado) */}
             <SeccionMisTiendas onClose={onClose} />
 
-            {/* Impresora Bluetooth (solo dueño) */}
+            {/* Impresora Bluetooth (dueño, o sin Supabase) */}
             <ConfigImpresora />
 
             {/* Notificaciones push (solo dueño) */}

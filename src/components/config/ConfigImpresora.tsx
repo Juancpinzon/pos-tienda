@@ -24,6 +24,7 @@ import {
   imprimirPrueba,
 } from '../../lib/impresora'
 import { useAuthStore } from '../../stores/authStore'
+import { supabaseConfigurado } from '../../lib/supabase'
 
 // ─── Componente exportado ─────────────────────────────────────────────────────
 
@@ -37,8 +38,9 @@ export function ConfigImpresora() {
   const [accion,       setAccion]       = useState<'idle' | 'conectando' | 'probando' | 'ok' | 'error'>('idle')
   const [msgAccion,    setMsgAccion]    = useState<string | null>(null)
 
-  // Solo visible para dueño
-  if (usuario?.rol !== 'dueno') return null
+  // Visible para el dueño; sin Supabase (modo offline puro) no hay roles y la
+  // impresora Bluetooth es local, así que se muestra igual que Notificaciones.
+  if (supabaseConfigurado && usuario?.rol !== 'dueno') return null
 
   const btDisponible = bluetoothDisponible()
   const ocupado      = accion === 'conectando' || accion === 'probando'
